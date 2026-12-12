@@ -67,3 +67,15 @@ OKK 移植：不改微信原布局树、不碰气泡本身（避免与气泡皮�
 
 改动文件追加：`RevokeBadgeHook.kt`（重写定位）、`ChatEnhanceHook.kt`（回调改 post）、
 `ids.xml`（新增 post_msg id）。
+
+## v3 提醒样式替代（2026-12-12 晚）
+
+需求：用 RT 样式替代 OKK 自身的防撤回提醒。OKK 原本会插一行灰色系统
+提示「XX撤回了一条消息[已阻止]」，RT 是「无系统提示 + 气泡旁橙色胶囊」。
+
+改动：`AppFeatureConfig.load()` 里让 `revoke_badge` 与 `revokeNotice` 互斥——
+胶囊开启时 `revokeNotice = cfgBool(...) && !badge`，即强制关掉系统提示。
+源头拦截(param.result=null)和 DB 拦截(return true)照常，原消息完整保留，
+`RevokeBadgeRegistry.mark` 照执行，所以胶囊照贴、系统提示消失。
+
+改动文件：`AppFeatureConfig.kt`。

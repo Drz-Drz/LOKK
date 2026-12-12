@@ -46,10 +46,14 @@ object AppFeatureConfig {
         if (now - lastLoadTime < 5_000L) return cached
         lastLoadTime = now
         // 微信进程优先公共 properties；XSP 常读不到
+        val badge = cfgBool("revoke_badge", false)
         cached = AppFeatureOptions(
             antiRevoke = cfgBool("anti_revoke", false),
-            revokeBadge = cfgBool("revoke_badge", false),
-            revokeNotice = cfgBool("revoke_notice_enabled", false),
+            revokeBadge = badge,
+            // 「已撤回胶囊」开启时用 RT 样式替代 OKK 系统提示文字：
+            // 关掉 revokeNotice → 不再插入「XX撤回了一条消息[已阻止]」灰色系统行，
+            // 只保留原消息气泡 + 气泡旁的橙色胶囊。两者互斥，胶囊优先。
+            revokeNotice = cfgBool("revoke_notice_enabled", false) && !badge,
             keepSelfRevoke = cfgBool("anti_revoke_keep_self", false),
             revokeNoticeTemplate = cfgStr(
                 "anti_revoke_notice_text",
