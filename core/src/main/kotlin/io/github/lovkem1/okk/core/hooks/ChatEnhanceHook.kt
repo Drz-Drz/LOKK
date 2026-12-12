@@ -51,6 +51,7 @@ object ChatEnhanceHook {
     private val firstBindEnteredLogged = AtomicBoolean(false)
     private val firstMemberTitleErrLogged = AtomicBoolean(false)
     private val firstRealNameErrLogged = AtomicBoolean(false)
+    private val firstRevokeBadgeErrLogged = AtomicBoolean(false)
     private val firstHookErrLogged = AtomicBoolean(false)
     private val firstEnhanceEnteredLogged = AtomicBoolean(false)
     private val firstCreateTimeNullLogged = AtomicBoolean(false)
@@ -637,6 +638,11 @@ object ChatEnhanceHook {
         if (RealNameTailHook.isEnabled()) {
             runCatching { RealNameTailHook.onMessageBound(holder, itemView, message) }
                 .onFailure { if (firstRealNameErrLogged.compareAndSet(false, true)) xlog("RealNameTail err: ${it.javaClass.simpleName}: ${it.message}\n${Log.getStackTraceString(it)}") }
+        }
+        // 防撤回「已撤回」胶囊（RT 样式）：命中 registry 时在气泡旁贴标签
+        if (RevokeBadgeHook.isEnabled()) {
+            runCatching { RevokeBadgeHook.onMessageBound(holder, itemView, message, msgId, msgSvrId, newMsgId, isSend) }
+                .onFailure { if (firstRevokeBadgeErrLogged.compareAndSet(false, true)) xlog("RevokeBadge err: ${it.javaClass.simpleName}: ${it.message}\n${Log.getStackTraceString(it)}") }
         }
         val rowText = cachedRowText(itemView, msgId)
         val previousMsgId = itemView.getTag(R.id.abc_tag_enhanced_msg_id) as? Long

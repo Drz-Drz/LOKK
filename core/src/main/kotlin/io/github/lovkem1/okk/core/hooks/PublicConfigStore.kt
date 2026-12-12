@@ -79,7 +79,7 @@ object PublicConfigStore {
     )
     /** 需要随版本迁移强制关闭的功能开关（不含 settings_entry_enabled 入口）。 */
     private val featureSwitchKeys = listOf(
-        "anti_revoke", "close_friend_hide_conversation", "close_friend_hide_contact",
+        "anti_revoke", "revoke_badge", "close_friend_hide_conversation", "close_friend_hide_contact",
         "close_friend_hide_sns", "close_friend_hide_search", "revoke_notice_enabled",
         "anti_revoke_keep_self", "media_protect_enabled", "anti_moments_delete",
         "swipe_quote", "bubble_enabled", "detail_enabled", "input_stats_enabled",
@@ -148,6 +148,7 @@ object PublicConfigStore {
 
     private val defaults = linkedMapOf(
         "anti_revoke" to "true",
+        "revoke_badge" to "false",
         "close_friend_enabled" to "false",
         "close_friend_hide_conversation" to "false",
         "close_friend_hide_contact" to "false",

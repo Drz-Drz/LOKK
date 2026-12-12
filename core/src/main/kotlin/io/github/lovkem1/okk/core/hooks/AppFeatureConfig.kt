@@ -2,6 +2,8 @@ package io.github.lovkem1.okk.core.hooks
 
 data class AppFeatureOptions(
     val antiRevoke: Boolean = false,
+    /** 防撤回时在气泡旁显示「已撤回」橙色胶囊（RT WeChat 样式） */
+    val revokeBadge: Boolean = false,
     val revokeNotice: Boolean = false,
     /** anti_recall_keep_self：自己撤回的消息是否也拦截保留 */
     val keepSelfRevoke: Boolean = false,
@@ -30,7 +32,7 @@ object AppFeatureConfig {
         if (listenerRegistered) return
         listenerRegistered = true
         val keys = listOf(
-            "anti_revoke", "revoke_notice_enabled", "anti_revoke_keep_self",
+            "anti_revoke", "revoke_badge", "revoke_notice_enabled", "anti_revoke_keep_self",
             "anti_revoke_notice_text", "media_protect_enabled", "anti_moments_delete",
             "swipe_quote", "bubble_enabled", "settings_entry_enabled"
         )
@@ -46,6 +48,7 @@ object AppFeatureConfig {
         // 微信进程优先公共 properties；XSP 常读不到
         cached = AppFeatureOptions(
             antiRevoke = cfgBool("anti_revoke", false),
+            revokeBadge = cfgBool("revoke_badge", false),
             revokeNotice = cfgBool("revoke_notice_enabled", false),
             keepSelfRevoke = cfgBool("anti_revoke_keep_self", false),
             revokeNoticeTemplate = cfgStr(

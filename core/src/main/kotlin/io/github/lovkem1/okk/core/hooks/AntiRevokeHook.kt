@@ -184,6 +184,8 @@ object AntiRevokeHook {
                         sessionTalker = talker
                     )
                 }
+                // 记录被拦截的撤回消息 id，供 RevokeBadgeHook 贴「已撤回」胶囊
+                RevokeBadgeRegistry.mark(serverId)
                 param.result = null
                 xlog("BLOCKED source revoke serverId=$serverId talkerLen=${talker.length} self=$self")
             }
@@ -428,6 +430,8 @@ object AntiRevokeHook {
         ) {
             RevokeAction.Ignore -> false
             is RevokeAction.KeepRevokeNotice -> {
+                // 记录被拦截的撤回消息 id（本地 msgId + 服务器 newMsgId），贴「已撤回」胶囊用
+                RevokeBadgeRegistry.mark(msgId, newMsgId)
                 if (!options.revokeNotice) {
                     xlog("BLOCKED DB revoke without notice msgId=$msgId")
                     true

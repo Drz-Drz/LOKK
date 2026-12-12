@@ -37,4 +37,5 @@
     <item name="abc_tag_conv_row_night" type="id" />
     <item name="abc_tag_conv_row_orig_padding" type="id" />
     <item name="abc_tag_close_friend_title_long" type="id" />
+    <item name="abc_tag_revoke_badge_overlay" type="id" />
 </resources>

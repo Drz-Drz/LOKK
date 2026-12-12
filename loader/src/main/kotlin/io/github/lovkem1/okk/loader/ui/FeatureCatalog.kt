@@ -49,6 +49,7 @@ object FeatureCatalog {
 
     private val chatFeatures = listOf(
         FeatureDescriptor("anti_revoke", "防撤回", "拦截撤回指令，保留原消息与撤回标记", FeatureCategory.Chat, defaultOn = true, hasConfig = true, badge = "核心"),
+        FeatureDescriptor("revoke_badge", "已撤回胶囊", "防撤回时在气泡旁显示橙色「已撤回」标签（RT WeChat 样式）", FeatureCategory.Chat, defaultOn = false),
         FeatureDescriptor("block_typing_report", "禁止输入状态", "输入文字时不向对方显示“正在输入...”状态", FeatureCategory.Chat, defaultOn = false),
         FeatureDescriptor("swipe_quote", "滑动手势引用", "消息左滑快速引用回复", FeatureCategory.Chat, defaultOn = false),
         FeatureDescriptor("quote_delete_clear", "删除键清引用", "输入框为空时按删除键取消引用", FeatureCategory.Chat, defaultOn = false),

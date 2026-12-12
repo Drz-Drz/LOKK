@@ -36,6 +36,7 @@ import io.github.lovkem1.okk.core.hooks.SwipeDeleteKeepHook
 import io.github.lovkem1.okk.core.hooks.CloseFriendHook
 import io.github.lovkem1.okk.core.hooks.QuoteDeleteClearHook
 import io.github.lovkem1.okk.core.hooks.RealNameTailHook
+import io.github.lovkem1.okk.core.hooks.RevokeBadgeHook
 import io.github.lovkem1.okk.core.hooks.RoundAvatarHook
 import io.github.lovkem1.okk.core.hooks.ThemeWallpaperHook
 import io.github.lovkem1.okk.core.hooks.VirtualLocationHook
@@ -124,6 +125,9 @@ object FeatureInstallGateway {
         }
         installIfOk("AntiRevoke") {
             AntiRevokeHook.install(ctx, cl, mp)
+        }
+        installIfOk("RevokeBadge") {
+            RevokeBadgeHook.install()
         }
         installIfOk("BlockTypingReport") {
             BlockTypingReportHook.install(ctx, cl, mp)
