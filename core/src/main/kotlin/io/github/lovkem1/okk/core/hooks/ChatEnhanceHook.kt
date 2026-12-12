@@ -639,10 +639,17 @@ object ChatEnhanceHook {
             runCatching { RealNameTailHook.onMessageBound(holder, itemView, message) }
                 .onFailure { if (firstRealNameErrLogged.compareAndSet(false, true)) xlog("RealNameTail err: ${it.javaClass.simpleName}: ${it.message}\n${Log.getStackTraceString(it)}") }
         }
-        // 防撤回「已撤回」胶囊（RT 样式）：命中 registry 时在气泡旁贴标签
+        // 防撤回「已撤回」胶囊（RT 样式）：post 延迟到本轮 bind 结束（tagBoundMessageBubble
+        // 打完气泡 tag）后再定位，避免标签找气泡时 tag 尚未写入。
         if (RevokeBadgeHook.isEnabled()) {
-            runCatching { RevokeBadgeHook.onMessageBound(holder, itemView, message, msgId, msgSvrId, newMsgId, isSend) }
-                .onFailure { if (firstRevokeBadgeErrLogged.compareAndSet(false, true)) xlog("RevokeBadge err: ${it.javaClass.simpleName}: ${it.message}\n${Log.getStackTraceString(it)}") }
+            // 去重：同一 msgId 本轮已 post 过就跳过，避免快速滑动堆积 Runnable
+            val lastPosted = itemView.getTag(R.id.abc_tag_revoke_badge_post_msg) as? Long ?: -1L
+            if (lastPosted != msgId) {
+                itemView.setTag(R.id.abc_tag_revoke_badge_post_msg, msgId)
+                runCatching {
+                    itemView.post { RevokeBadgeHook.onMessageBound(holder, itemView, message, msgId, msgSvrId, newMsgId, isSend) }
+                }.onFailure { if (firstRevokeBadgeErrLogged.compareAndSet(false, true)) xlog("RevokeBadge err: ${it.javaClass.simpleName}: ${it.message}\n${Log.getStackTraceString(it)}") }
+            }
         }
         val rowText = cachedRowText(itemView, msgId)
         val previousMsgId = itemView.getTag(R.id.abc_tag_enhanced_msg_id) as? Long

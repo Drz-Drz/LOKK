@@ -9,23 +9,22 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.RelativeLayout
 import android.widget.TextView
 import io.github.lovkem1.okk.core.R
-import java.lang.reflect.Field
-import java.lang.reflect.Method
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 防撤回「已撤回」胶囊标签（RT WeChat 样式移植）。
  *
- * RT 的做法：源头拦截撤回后把 msgSvrId 记入集合，消息行 bind 时在气泡旁
- * 贴一个自定义 Drawable(e53) 画的橙色圆角胶囊（10sp，文字 0xFFF2B85A /
- * 描边 0xFF9A5A00）。
+ * RT 的做法：源头拦截撤回 → msgSvrId 记入集合 → 消息行 bind 时在气泡旁
+ * 用自定义 Drawable(e53) 画橙色圆角胶囊（10sp，文字 0xFFF2B85A / 描边 0xFF9A5A00）。
  *
- * OKK 移植：不改微信原布局树结构，只在 itemView 上叠加一个 FrameLayout
- * 承载 TextView 胶囊（Overlay），bind 时按 msgSvrId/msgId/newMsgId 查
- * [RevokeBadgeRegistry]，命中即显示，否则移除。避免触碰微信气泡本身，
- * 与气泡皮肤/头衔/实名等功能互不干扰。
+ * OKK 移植要点（v2 修复位置）：
+ * - 标签绝对定位到「气泡右侧外缘、垂直居中」，与 RT 一致；
+ * - 不再依赖 LayoutParams.gravity（微信消息行是 RelativeLayout，用 FrameLayout
+ *   Params 会让 gravity 失效、标签跑到屏幕左上角）；
+ * - 找不到气泡的系统提示行（如「XX撤回了一条消息」）不贴标签。
  */
 object RevokeBadgeHook {
     private const val TAG = "OKK-RevokeBadge"
@@ -34,12 +33,11 @@ object RevokeBadgeHook {
     private const val LABEL_TEXT = "已撤回"
     private const val BADGE_TEXT_COLOR = 0xFFF2B85A.toInt()
     private const val BADGE_STROKE_COLOR = 0xFF9A5A00.toInt()
-    private const val BADGE_FILL_COLOR = 0x33FFF2B8.toInt() // 淡橙底，轻微
+    private const val BADGE_FILL_COLOR = 0x33FFF2B8.toInt()
     private const val BADGE_TEXT_SIZE_SP = 10f
 
-    private val installed = AtomicBoolean(false)
-    private val firstBoundLogged = AtomicBoolean(false)
-    private val firstHitLogged = AtomicBoolean(false)
+    private val installed = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val firstHitLogged = java.util.concurrent.atomic.AtomicBoolean(false)
     private val tagOverlay = R.id.abc_tag_revoke_badge_overlay
 
     private fun xlog(msg: String) {
@@ -47,19 +45,13 @@ object RevokeBadgeHook {
         runCatching { ModuleLog.i(msg) }
     }
 
-    fun isEnabled(): Boolean =
-        AppFeatureConfig.load().revokeBadge
+    fun isEnabled(): Boolean = AppFeatureConfig.load().revokeBadge
 
     fun install() {
         if (!installed.compareAndSet(false, true)) return
         xlog("installed enabled=${isEnabled()}")
     }
 
-    /**
-     * 由 ChatEnhanceHook 在消息行 bind 时调用。
-     * @param msgId 本地消息 id  @param msgSvrId 服务器 id  @param newMsgId 新消息 id
-     * @param isSend 是否自己发出
-     */
     fun onMessageBound(
         holder: Any,
         itemView: View,
@@ -73,8 +65,7 @@ object RevokeBadgeHook {
             removeBadge(itemView)
             return
         }
-        val hit = RevokeBadgeRegistry.contains(msgId, msgSvrId, newMsgId)
-        if (!hit) {
+        if (!RevokeBadgeRegistry.contains(msgId, msgSvrId, newMsgId)) {
             removeBadge(itemView)
             return
         }
@@ -85,63 +76,98 @@ object RevokeBadgeHook {
     }
 
     private fun removeBadge(itemView: View) {
-        val overlay = itemView.getTag(tagOverlay) as? FrameLayout ?: return
+        val overlay = itemView.getTag(tagOverlay) as? View ?: return
         overlay.visibility = View.GONE
     }
 
+    /** 递归找气泡 View：ChatEnhanceHook 给气泡打了 abc_tag_bubble_is_send */
+    private fun findBubble(root: View): View? {
+        if (root.getTag(R.id.abc_tag_bubble_is_send) != null) return root
+        if (root !is ViewGroup) return null
+        for (i in 0 until root.childCount) {
+            val found = findBubble(root.getChildAt(i))
+            if (found != null) return found
+        }
+        return null
+    }
+
+    /** 根据 itemView 实际类型生成 MATCH_PARENT 参数（避免类型不匹配 gravity 失效） */
+    private fun matchParentParams(view: View): ViewGroup.LayoutParams = when (view) {
+        is RelativeLayout -> RelativeLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        is FrameLayout -> FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        is LinearLayout -> LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        else -> ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+    }
+
     private fun showBadge(itemView: View, isSend: Boolean) {
+        val bubble = findBubble(itemView)
+        if (bubble == null) {
+            // 系统提示行等没有气泡，不贴标签
+            removeBadge(itemView)
+            if (firstHitLogged.compareAndSet(false, true)) {
+                xlog("badge skipped: no bubble in row")
+            }
+            return
+        }
+        val parent = itemView as? ViewGroup ?: run { removeBadge(itemView); return }
+
         var overlay = itemView.getTag(tagOverlay) as? FrameLayout
         if (overlay == null || overlay.parent !== itemView) {
-            overlay = createOverlay(itemView)
+            overlay = FrameLayout(itemView.context).apply {
+                isClickable = false
+                isFocusable = false
+                layoutParams = matchParentParams(itemView)
+                addView(createLabelView(context), FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or Gravity.START
+                ))
+            }
+            parent.addView(overlay)
             itemView.setTag(tagOverlay, overlay)
         }
         overlay.visibility = View.VISIBLE
-        // 贴在消息行右侧、垂直居中；isSend 时略靠左避免挡住头像区
-        val lp = overlay.layoutParams as FrameLayout.LayoutParams
-        lp.gravity = Gravity.CENTER_VERTICAL or Gravity.END
-        lp.rightMargin = dp(itemView.context, if (isSend) 6f else 4f)
-        overlay.layoutParams = lp
+        val label = overlay.getChildAt(0)
+
+        // 延迟到 layout 完成后按气泡实际坐标定位（bind 时 View 可能还没 measure）
+        itemView.post {
+            if (overlay.parent == null || bubble.parent == null) return@post
+            val bl = IntArray(2); bubble.getLocationInWindow(bl)
+            val il = IntArray(2); itemView.getLocationInWindow(il)
+            val bubbleLeft = bl[0] - il[0]
+            val bubbleTop = bl[1] - il[1]
+            val left = bubbleLeft + bubble.width + dp(itemView, 4f)
+            val top = bubbleTop + (bubble.height - label.height) / 2
+            val lp = label.layoutParams as FrameLayout.LayoutParams
+            lp.leftMargin = left.coerceAtLeast(0)
+            lp.topMargin = top.coerceAtLeast(0)
+            label.layoutParams = lp
+        }
     }
 
-    private fun createOverlay(itemView: View): FrameLayout {
-        val ctx = itemView.context
-        val overlay = FrameLayout(ctx).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            isClickable = false
-            isFocusable = false
+    private fun createLabelView(ctx: android.content.Context): TextView = TextView(ctx).apply {
+        text = LABEL_TEXT
+        setTextColor(BADGE_TEXT_COLOR)
+        setTextSize(TypedValue.COMPLEX_UNIT_DIP, BADGE_TEXT_SIZE_SP)
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+        setPadding(dp(ctx, 7f), dp(ctx, 2f), dp(ctx, 7f), dp(ctx, 2f))
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(ctx, 999f).toFloat()
+            setColor(BADGE_FILL_COLOR)
+            setStroke(dp(ctx, 1f), BADGE_STROKE_COLOR)
         }
-        val tv = TextView(ctx).apply {
-            text = LABEL_TEXT
-            setTextColor(BADGE_TEXT_COLOR)
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, BADGE_TEXT_SIZE_SP)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setPadding(dp(ctx, 7f), dp(ctx, 2f), dp(ctx, 7f), dp(ctx, 2f))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(ctx, 999f).toFloat()
-                setColor(BADGE_FILL_COLOR)
-                setStroke(dp(ctx, 1f), BADGE_STROKE_COLOR)
-            }
-        }
-        overlay.addView(tv, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { gravity = Gravity.CENTER })
-        // itemView 本身必须是能叠加子 View 的容器（微信消息行通常是 RelativeLayout/FrameLayout）
-        (itemView as? ViewGroup)?.addView(overlay)
-        return overlay
     }
 
-    private fun dp(view: View, value: Float): Int =
-        dp(view.context, value)
+    private fun dp(view: View, value: Float): Int = dp(view.context, value)
 
     private fun dp(ctx: android.content.Context, value: Float): Int =
         (value * ctx.resources.displayMetrics.density + 0.5f).toInt()
 
-    /** 仅供诊断：当前记录的被撤回消息数 */
     fun trackedCount(): Int = RevokeBadgeRegistry.sizeForDebug()
 }

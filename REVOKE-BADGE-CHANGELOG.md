@@ -48,3 +48,22 @@ OKK 移植：不改微信原布局树、不碰气泡本身（避免与气泡皮�
 
 所有改动集中在这 9 个文件。弃用时：删除两个新文件，其余 7 个文件移除带
 `RevokeBadge`/`revoke_badge`/`abc_tag_revoke_badge_overlay` 标记的行即可。
+
+## v2 位置修复（2026-12-12 晚）
+
+首版云编译实测：标签跑到屏幕最左侧（不是气泡旁）。根因：
+1. 给 overlay 用了 `FrameLayout.LayoutParams`，但微信消息行是 `RelativeLayout`，
+   `Gravity.END` 失效 → 标签定位到 (0,0)；
+2. 回调时机早于 `tagBoundMessageBubble`（气泡 tag 尚未打），findBubble 找不到气泡；
+3. 系统提示行（「XX撤回了一条消息」）也被贴了标签。
+
+修复：
+- `RevokeBadgeHook` 改为按气泡实际坐标绝对定位（`getLocationInWindow` 计算
+  bubble 右缘 + 4dp、垂直居中），overlay 用 `matchParentParams()` 按 itemView
+  真实类型生成 LayoutParams；
+- 回调改为 `itemView.post` 延迟到 bind 结束（tag 已打）后执行，并加
+  `abc_tag_revoke_badge_post_msg` 去重 id 防止滑动时 Runnable 堆积；
+- `findBubble` 找不到气泡（系统提示行）时不贴标签。
+
+改动文件追加：`RevokeBadgeHook.kt`（重写定位）、`ChatEnhanceHook.kt`（回调改 post）、
+`ids.xml`（新增 post_msg id）。
