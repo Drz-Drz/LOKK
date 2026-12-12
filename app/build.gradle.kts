@@ -46,6 +46,10 @@ android {
         release {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("releaseSign")
+            } else {
+                // 云编译（无正式 keystore）：R8 压缩 + Android 默认 debug 签名，
+                // 出可安装的压缩包；正式发版仍走本地 pack.ps1 + 正式签名。
+                signingConfig = signingConfigs.getByName("debug")
             }
             isMinifyEnabled = true
             isShrinkResources = true

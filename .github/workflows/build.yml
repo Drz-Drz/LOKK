@@ -68,24 +68,24 @@ jobs:
         with:
           gradle-version: '9.6.1'
 
-      - name: Build debug APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+      - name: Build release APK (R8 minified, debug-signed for cloud)
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
 
       - name: Locate and rename APK
         run: |
           set -e
-          APK=$(find app/build/outputs/apk -name "*.apk" -type f | head -n 1)
+          APK=$(find app/build/outputs/apk/release -name "*.apk" -type f | head -n 1)
           if [ -z "$APK" ]; then
-            echo "ERROR: no APK produced"; exit 1
+            echo "ERROR: no release APK produced"; exit 1
           fi
           mkdir -p artifacts
-          cp "$APK" "artifacts/OKK-custom-8.0.79-debug.apk"
+          cp "$APK" "artifacts/OKK-custom-8.0.79-release.apk"
           ls -lh artifacts/
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OKK-custom-8.0.79-debug
+          name: OKK-custom-8.0.79-release
           path: artifacts/*.apk
           if-no-files-found: error
           retention-days: 90
@@ -95,5 +95,5 @@ jobs:
           echo "## ✅ 云编译成功" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "- 提交: ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
-          echo "- 产物: OKK-custom-8.0.79-debug.apk（在 Artifacts 中下载）" >> $GITHUB_STEP_SUMMARY
-          echo "- 签名: Android 默认 debug 签名（定制版已放行自定义签名）" >> $GITHUB_STEP_SUMMARY
+          echo "- 产物: OKK-custom-8.0.79-release.apk（R8 压缩，在 Artifacts 中下载）" >> $GITHUB_STEP_SUMMARY
+          echo "- 签名: Android 默认 debug 签名（云编译无正式 keystore，release 构建 fallback）" >> $GITHUB_STEP_SUMMARY
