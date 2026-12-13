@@ -94,7 +94,8 @@ object FeatureCatalog {
         FeatureDescriptor("disable_hot_update", "屏蔽热更新", "禁用 Tinker 补丁热更新", FeatureCategory.Assist, defaultOn = true),
         FeatureDescriptor(DownloadRedirectHook.KEY_ENABLED, "存储重定向", "微信接收的聊天文件保存到自定义目录", FeatureCategory.Assist, defaultOn = false, hasConfig = true),
         FeatureDescriptor(FinderVideoDownloadHook.KEY_ENABLED, "视频号下载", "视频号分享菜单添加复制链接/下载", FeatureCategory.Assist, defaultOn = false, hasConfig = true),
-        FeatureDescriptor(WalletBalanceHook.KEY_ENABLED, "钱包余额显示", "本机自定义零钱/零钱通金额，两项独立设置（只改本机显示，不动服务器）", FeatureCategory.Assist, defaultOn = false, hasConfig = true)
+        FeatureDescriptor(WalletBalanceHook.KEY_ENABLED, "钱包余额显示", "本机自定义零钱/零钱通金额，两项独立设置（只改本机显示，不动服务器）", FeatureCategory.Assist, defaultOn = false, hasConfig = true),
+        FeatureDescriptor(io.github.lovkem1.okk.core.hooks.SimulateScanHook.KEY_ENABLED, "模拟相机扫码", "进入扫一扫后注入预设二维码内容，自动模拟扫码成功", FeatureCategory.Assist, defaultOn = false, hasConfig = true)
     )
 
     private val scriptFeatures = listOf(

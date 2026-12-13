@@ -39,6 +39,7 @@ import io.github.lovkem1.okk.core.hooks.RealNameTailHook
 import io.github.lovkem1.okk.core.hooks.RevokeBadgeHook
 import io.github.lovkem1.okk.core.hooks.WalletBalanceHook
 import io.github.lovkem1.okk.core.hooks.RoundAvatarHook
+import io.github.lovkem1.okk.core.hooks.SimulateScanHook
 import io.github.lovkem1.okk.core.hooks.ThemeWallpaperHook
 import io.github.lovkem1.okk.core.hooks.VirtualLocationHook
 import io.github.lovkem1.okk.core.hooks.WeChatMapPickBridge
@@ -132,6 +133,9 @@ object FeatureInstallGateway {
         }
         installIfOk("WalletBalance") {
             WalletBalanceHook.install(cl)
+        }
+        installIfOk("SimulateScan") {
+            SimulateScanHook.install(cl)
         }
         installIfOk("BlockTypingReport") {
             BlockTypingReportHook.install(ctx, cl, mp)

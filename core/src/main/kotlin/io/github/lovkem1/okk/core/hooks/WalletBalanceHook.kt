@@ -63,19 +63,22 @@ object WalletBalanceHook {
 
     /**
      * 判断当前金额控件属于零钱通还是零钱。
-     * 1) Activity 类名含 Lqt → 零钱通（零钱通详情/计划页）
-     * 2) 控件所在行的 View 树中含「零钱通」文字 → 零钱通（钱包主页同页两行）
+     * 1) Activity 类名含 Lqt → 零钱通详情页（WalletLqtDetailUI 等）
+     * 2) Activity 类名含 Balance（不含 Lqt）→ 零钱详情页（WalletBalanceManagerUI 等）
+     * 3) 其他（钱包列表页同 Activity 两行）→ View 树搜「零钱通」文字
      */
     private fun isLqtTarget(thisObj: Any?): Boolean {
-        // (1) Activity 兜底：零钱通详情/计划页
         val actName = runCatching { ActivityUtils.getTopMostActivity()?.javaClass?.name ?: "" }
             .getOrDefault("")
+
+        // (1) Activity 类名：零钱通详情/计划页
         if (actName.contains("Lqt", ignoreCase = true)) return true
 
-        // (2) 从 thisObj 解析真实 Android View，搜索行内文字
-        val view = resolveView(thisObj) ?: return false
+        // (2) Activity 类名：零钱详情页（WalletBalanceManagerUI 等）
+        if (actName.contains("Balance", ignoreCase = true)) return false
 
-        // 向上找 5 层祖先，每层递归搜索子树（深度 3）找「零钱通」
+        // (3) 钱包列表页：同 Activity 两行，用 View 树文字区分
+        val view = resolveView(thisObj) ?: return false
         var v: android.view.View? = view
         var depth = 0
         while (v != null && depth < 5) {

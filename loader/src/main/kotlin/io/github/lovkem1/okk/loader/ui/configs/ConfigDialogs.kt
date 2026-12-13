@@ -2112,3 +2112,37 @@ fun WalletBalanceConfigDialog(onDismiss: () -> Unit) {
         )
     }
 }
+
+// ── 模拟相机扫码 ──
+
+@Composable
+fun SimulateScanConfigDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    ConfigDialog(title = "模拟相机扫码", onDismiss = onDismiss) {
+        ConfigSwitch(
+            title = "启用模拟扫码",
+            summary = "进入扫一扫后自动注入预设二维码内容，无需真实扫码",
+            key = io.github.lovkem1.okk.core.hooks.SimulateScanHook.KEY_ENABLED,
+            default = false
+        )
+
+        ConfigTextField(
+            label = "二维码内容（URL / weixin.qq.com/r/xxx / wxp://xxx）",
+            key = io.github.lovkem1.okk.core.hooks.SimulateScanHook.KEY_CONTENT,
+            default = ""
+        )
+
+        ConfigTextField(
+            label = "注入延迟（毫秒，默认 800）",
+            key = io.github.lovkem1.okk.core.hooks.SimulateScanHook.KEY_DELAY,
+            default = "800"
+        )
+
+        Text(
+            text = "开启后打开微信「扫一扫」，约 0.8 秒后自动模拟一次扫码成功。支持普通 URL（走内置浏览器）、weixin.qq.com/r/xxx（加好友/关注）、wxp://xxx（收款码）。",
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+        )
+    }
+}
