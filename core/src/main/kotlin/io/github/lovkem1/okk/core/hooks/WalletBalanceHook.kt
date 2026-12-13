@@ -63,56 +63,67 @@ object WalletBalanceHook {
 
     /**
      * 判断当前金额控件属于零钱通还是零钱。
-     * 1) 控件自身/父链的埋点 reportUrl 含 LQTDetail/Lqt → 零钱通（RT 同源判据）
-     * 2) 控件所在行文字含「零钱通」→ 零钱通（钱包主页同一 Activity 两行并存时）
-     * 3) 兜底：当前 Activity 类名含 Lqt → 零钱通
+     * 1) Activity 类名含 Lqt → 零钱通（零钱通详情/计划页）
+     * 2) 控件所在行的 View 树中含「零钱通」文字 → 零钱通（钱包主页同页两行）
      */
     private fun isLqtTarget(thisObj: Any?): Boolean {
-        // (3) Activity 兜底
+        // (1) Activity 兜底：零钱通详情/计划页
         val actName = runCatching { ActivityUtils.getTopMostActivity()?.javaClass?.name ?: "" }
             .getOrDefault("")
         if (actName.contains("Lqt", ignoreCase = true)) return true
 
-        val view = thisObj as? android.view.View ?: return false
+        // (2) 从 thisObj 解析真实 Android View，搜索行内文字
+        val view = resolveView(thisObj) ?: return false
 
-        // (1) 埋点 reportUrl：反射调 view 及其祖先的 getReportUrl()
+        // 向上找 5 层祖先，每层递归搜索子树（深度 3）找「零钱通」
         var v: android.view.View? = view
         var depth = 0
-        while (v != null && depth < 8) {
-            val url = runCatching {
-                val m = v.javaClass.getMethod("getReportUrl")
-                m.isAccessible = true
-                m.invoke(v) as? String
-            }.getOrNull()
-            if (url != null && (url.contains("LQTDetail", true) || url.contains("Lqt", true))) return true
-            v = v.parent as? android.view.View
-            depth++
-        }
-
-        // (2) 同层/父层文字含「零钱通」
-        v = view
-        depth = 0
         while (v != null && depth < 5) {
-            if (siblingTextContains(v, "零钱通")) return true
+            if (viewTreeContainsText(v, "零钱通", 3)) return true
             v = v.parent as? android.view.View
             depth++
         }
         return false
     }
 
-    /** 检查 view 自身及其直接子 View 的文本是否含 keyword。 */
-    private fun siblingTextContains(view: android.view.View, keyword: String): Boolean {
-        fun textOf(v: android.view.View): String? = runCatching {
-            when (v) {
-                is android.widget.TextView -> v.text?.toString()
-                else -> null
+    /** 从 thisObj 解析真实 Android View（处理 KindaMoneyLoadingView 等包装类）。 */
+    private fun resolveView(thisObj: Any?): android.view.View? {
+        return when (thisObj) {
+            null -> null
+            is android.view.View -> thisObj
+            else -> {
+                // KindaMoneyLoadingView / MMKView 包装类：先试 getView()，再试 loadingView 字段
+                runCatching {
+                    val m = thisObj.javaClass.getMethod("getView")
+                    m.isAccessible = true
+                    m.invoke(thisObj) as? android.view.View
+                }.getOrNull() ?:
+                runCatching {
+                    val f = thisObj.javaClass.getDeclaredField("loadingView")
+                    f.isAccessible = true
+                    f.get(thisObj) as? android.view.View
+                }.getOrNull()
             }
-        }.getOrNull()
-        textOf(view)?.let { if (it.contains(keyword)) return true }
+        }
+    }
+
+    /** 递归搜索 view 子树中是否有 TextView / contentDescription 含 keyword。 */
+    private fun viewTreeContainsText(view: android.view.View, keyword: String, maxDepth: Int): Boolean {
+        if (maxDepth <= 0) return false
+        // 文本
+        if (view is android.widget.TextView) {
+            val text = view.text?.toString() ?: ""
+            if (text.contains(keyword)) return true
+        }
+        // contentDescription
+        view.contentDescription?.toString()?.let {
+            if (it.contains(keyword)) return true
+        }
+        // 递归子 View
         if (view is android.view.ViewGroup) {
             for (i in 0 until view.childCount) {
-                val c = view.getChildAt(i) ?: continue
-                textOf(c)?.let { if (it.contains(keyword)) return true }
+                val child = view.getChildAt(i) ?: continue
+                if (viewTreeContainsText(child, keyword, maxDepth - 1)) return true
             }
         }
         return false
