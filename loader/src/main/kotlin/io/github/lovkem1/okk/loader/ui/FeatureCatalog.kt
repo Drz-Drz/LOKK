@@ -9,6 +9,7 @@ import io.github.lovkem1.okk.core.hooks.FinderVideoDownloadHook
 import io.github.lovkem1.okk.core.hooks.PublicConfigStore
 import io.github.lovkem1.okk.core.hooks.ThemeWallpaperConfig
 import io.github.lovkem1.okk.core.hooks.CloseFriendStore
+import io.github.lovkem1.okk.core.hooks.WalletBalanceHook
 
 /** 功能分类（5 大类：聊天 / 朋友圈 / 美化 / 增强 / Java脚本） */
 enum class FeatureCategory(val title: String, val summary: String) {
@@ -92,7 +93,8 @@ object FeatureCatalog {
         FeatureDescriptor("auto_login_win_enabled", "PC 自动登录", "登录确认页自动勾选并提交", FeatureCategory.Assist, defaultOn = false, hasConfig = true),
         FeatureDescriptor("disable_hot_update", "屏蔽热更新", "禁用 Tinker 补丁热更新", FeatureCategory.Assist, defaultOn = true),
         FeatureDescriptor(DownloadRedirectHook.KEY_ENABLED, "存储重定向", "微信接收的聊天文件保存到自定义目录", FeatureCategory.Assist, defaultOn = false, hasConfig = true),
-        FeatureDescriptor(FinderVideoDownloadHook.KEY_ENABLED, "视频号下载", "视频号分享菜单添加复制链接/下载", FeatureCategory.Assist, defaultOn = false, hasConfig = true)
+        FeatureDescriptor(FinderVideoDownloadHook.KEY_ENABLED, "视频号下载", "视频号分享菜单添加复制链接/下载", FeatureCategory.Assist, defaultOn = false, hasConfig = true),
+        FeatureDescriptor(WalletBalanceHook.KEY_ENABLED, "钱包余额显示", "本机自定义零钱金额（只改本机显示，不动服务器）", FeatureCategory.Assist, defaultOn = false, hasConfig = true)
     )
 
     private val scriptFeatures = listOf(

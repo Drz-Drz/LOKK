@@ -31,10 +31,11 @@ object RevokeBadgeHook {
 
     // RT e53 配色
     private const val LABEL_TEXT = "已撤回"
-    private const val BADGE_TEXT_COLOR = 0xFFF2B85A.toInt()
-    private const val BADGE_STROKE_COLOR = 0xFF9A5A00.toInt()
-    private const val BADGE_FILL_COLOR = 0x33FFF2B8.toInt()
-    private const val BADGE_TEXT_SIZE_SP = 10f
+    // 醒目增强：RT 原图是亮橙字 + 深橙描边 + 淡橙底；这里加深底色与描边、加大字号
+    private const val BADGE_TEXT_COLOR = 0xFFFFFFFF.toInt()          // 白字（对比更强）
+    private const val BADGE_STROKE_COLOR = 0xFFFF8F00.toInt()        // 亮橙描边 1.5dp
+    private const val BADGE_FILL_COLOR = 0xFFF57C00.toInt()          // 实心橙底（醒目）
+    private const val BADGE_TEXT_SIZE_SP = 13f
 
     private val installed = java.util.concurrent.atomic.AtomicBoolean(false)
     private val firstHitLogged = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -155,12 +156,12 @@ object RevokeBadgeHook {
         setTextSize(TypedValue.COMPLEX_UNIT_DIP, BADGE_TEXT_SIZE_SP)
         typeface = Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER
-        setPadding(dp(ctx, 7f), dp(ctx, 2f), dp(ctx, 7f), dp(ctx, 2f))
+        setPadding(dp(ctx, 10f), dp(ctx, 4f), dp(ctx, 10f), dp(ctx, 4f))
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(ctx, 999f).toFloat()
             setColor(BADGE_FILL_COLOR)
-            setStroke(dp(ctx, 1f), BADGE_STROKE_COLOR)
+            setStroke(dp(ctx, 2f), BADGE_STROKE_COLOR)
         }
     }
 

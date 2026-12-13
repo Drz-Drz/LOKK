@@ -67,6 +67,7 @@ import io.github.lovkem1.okk.core.hooks.plugins.JavaPlugin
 import io.github.lovkem1.okk.core.hooks.ThemeWallpaperController
 import io.github.lovkem1.okk.core.hooks.ThemeWallpaperHook
 import io.github.lovkem1.okk.core.hooks.VirtualLocationConfig
+import io.github.lovkem1.okk.core.hooks.WalletBalanceHook
 import io.github.lovkem1.okk.core.hooks.ui.StyledDialogs
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Close
@@ -1992,5 +1993,75 @@ fun ChatToolbarConfigDialog(onDismiss: () -> Unit) {
             }
             Spacer(Modifier.height(6.dp))
         }
+    }
+}
+
+// ── 钱包余额显示 ──
+
+@Composable
+fun WalletBalanceConfigDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var input by remember {
+        mutableStateOf(runCatching { PublicConfigStore.getString(WalletBalanceHook.KEY_VALUE, "") }.getOrDefault(""))
+    }
+    val cents = remember(input) { WalletBalanceHook.parseToCents(input) }
+    val invalid = input.isNotBlank() && cents == null
+
+    ConfigDialog(title = "钱包余额显示", onDismiss = onDismiss) {
+        ConfigSwitch(
+            title = "启用自定义余额",
+            summary = "只改本机显示的零钱金额，不修改服务器数据",
+            key = WalletBalanceHook.KEY_ENABLED,
+            default = false
+        )
+
+        ConfigSectionLabel("自定义金额（元）")
+        TextField(
+            value = input,
+            onValueChange = {
+                input = it
+                runCatching { PublicConfigStore.put(WalletBalanceHook.KEY_VALUE, it, true) }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(6.dp))
+        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            listOf("666.66", "8888.88", "99999.99", "0.00").forEach { v ->
+                VariableChip(label = v) {
+                    input = v
+                    runCatching { PublicConfigStore.put(WalletBalanceHook.KEY_VALUE, v, true) }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = when {
+                input.isBlank() -> "当前为空：显示真实余额。"
+                invalid -> "格式无法解析，请填数字，如 8888.88"
+                else -> "将显示 ¥${WalletBalanceHook.formatCents(cents!!)}"
+            },
+            color = if (invalid) Color(0xFFE53935) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+
+        Spacer(Modifier.height(8.dp))
+        ConfigButton(text = "清空并还原真实余额", primary = false) {
+            input = ""
+            runCatching { PublicConfigStore.put(WalletBalanceHook.KEY_VALUE, "", true) }
+            Toast.makeText(context, "已还原真实余额", Toast.LENGTH_SHORT).show()
+        }
+        Text(
+            text = "生效范围：钱包首页 / 零钱页 / 服务页金额控件。已打开的页面需退出重进一次。",
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+        )
     }
 }

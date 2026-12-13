@@ -89,7 +89,7 @@ object PublicConfigStore {
         "fold_banner_fixed", "bottom_tab_floating_labels", "bottom_tab_floating_badge",
         "night_mode_follow", "block_typing_report", "swipe_delete_keep",
         "conversation_grouping_enabled", "floating_quick_entry", "java_plugin_enabled",
-        "finder_video_download"
+        "finder_video_download", "wallet_balance_enabled"
     )
 
     /** 需求1（1.2.68 起）改为默认开启的功能开关：升级时覆盖旧默认写入的 false。 */
@@ -149,6 +149,8 @@ object PublicConfigStore {
     private val defaults = linkedMapOf(
         "anti_revoke" to "true",
         "revoke_badge" to "false",
+        "wallet_balance_enabled" to "false",
+        "wallet_balance" to "",
         "close_friend_enabled" to "false",
         "close_friend_hide_conversation" to "false",
         "close_friend_hide_contact" to "false",

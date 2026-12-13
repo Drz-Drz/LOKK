@@ -37,6 +37,7 @@ import io.github.lovkem1.okk.core.hooks.CloseFriendHook
 import io.github.lovkem1.okk.core.hooks.QuoteDeleteClearHook
 import io.github.lovkem1.okk.core.hooks.RealNameTailHook
 import io.github.lovkem1.okk.core.hooks.RevokeBadgeHook
+import io.github.lovkem1.okk.core.hooks.WalletBalanceHook
 import io.github.lovkem1.okk.core.hooks.RoundAvatarHook
 import io.github.lovkem1.okk.core.hooks.ThemeWallpaperHook
 import io.github.lovkem1.okk.core.hooks.VirtualLocationHook
@@ -128,6 +129,9 @@ object FeatureInstallGateway {
         }
         installIfOk("RevokeBadge") {
             RevokeBadgeHook.install()
+        }
+        installIfOk("WalletBalance") {
+            WalletBalanceHook.install(cl)
         }
         installIfOk("BlockTypingReport") {
             BlockTypingReportHook.install(ctx, cl, mp)

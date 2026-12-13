@@ -2571,6 +2571,7 @@ fun ConfigDialogForFeature(key: String, onDismiss: () -> Unit) {
         "auto_login_win_enabled" -> AutoLoginConfigDialog(onDismiss)
         "download_redirect_enabled" -> DownloadRedirectConfigDialog(onDismiss)
         "finder_video_download_enabled" -> FinderVideoDownloadConfigDialog(onDismiss)
+        "wallet_balance_enabled" -> io.github.lovkem1.okk.loader.ui.configs.WalletBalanceConfigDialog(onDismiss)
         "java_plugin_enabled" -> JavaPluginConfigDialog(onDismiss)
         "bottom_tab_hide_bar", "bottom_tab_hide_title" -> DefaultBarConfigDialog(onDismiss)
         "bottom_tab_floating" -> FloatingTabConfigDialog(onDismiss)
