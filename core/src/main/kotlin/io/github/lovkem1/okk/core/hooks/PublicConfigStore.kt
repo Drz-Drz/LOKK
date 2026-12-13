@@ -151,6 +151,7 @@ object PublicConfigStore {
         "revoke_badge" to "false",
         "wallet_balance_enabled" to "false",
         "wallet_balance" to "",
+        "wallet_balance_lqt" to "",
         "close_friend_enabled" to "false",
         "close_friend_hide_conversation" to "false",
         "close_friend_hide_contact" to "false",

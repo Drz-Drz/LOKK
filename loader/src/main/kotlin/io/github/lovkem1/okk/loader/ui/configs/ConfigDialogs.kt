@@ -2001,25 +2001,31 @@ fun ChatToolbarConfigDialog(onDismiss: () -> Unit) {
 @Composable
 fun WalletBalanceConfigDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
-    var input by remember {
+    var balanceInput by remember {
         mutableStateOf(runCatching { PublicConfigStore.getString(WalletBalanceHook.KEY_VALUE, "") }.getOrDefault(""))
     }
-    val cents = remember(input) { WalletBalanceHook.parseToCents(input) }
-    val invalid = input.isNotBlank() && cents == null
+    var lqtInput by remember {
+        mutableStateOf(runCatching { PublicConfigStore.getString(WalletBalanceHook.KEY_VALUE_LQT, "") }.getOrDefault(""))
+    }
+    val balanceCents = remember(balanceInput) { WalletBalanceHook.parseToCents(balanceInput) }
+    val lqtCents = remember(lqtInput) { WalletBalanceHook.parseToCents(lqtInput) }
+    val balanceInvalid = balanceInput.isNotBlank() && balanceCents == null
+    val lqtInvalid = lqtInput.isNotBlank() && lqtCents == null
 
     ConfigDialog(title = "钱包余额显示", onDismiss = onDismiss) {
         ConfigSwitch(
             title = "启用自定义余额",
-            summary = "只改本机显示的零钱金额，不修改服务器数据",
+            summary = "只改本机显示，不修改服务器数据；零钱与零钱通可分别设置",
             key = WalletBalanceHook.KEY_ENABLED,
             default = false
         )
 
-        ConfigSectionLabel("自定义金额（元）")
+        // ── 零钱 ──
+        ConfigSectionLabel("零钱金额（元）")
         TextField(
-            value = input,
+            value = balanceInput,
             onValueChange = {
-                input = it
+                balanceInput = it
                 runCatching { PublicConfigStore.put(WalletBalanceHook.KEY_VALUE, it, true) }
             },
             modifier = Modifier.fillMaxWidth()
@@ -2031,34 +2037,75 @@ fun WalletBalanceConfigDialog(onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            listOf("666.66", "8888.88", "99999.99", "0.00").forEach { v ->
+            listOf("1.36", "666.66", "8888.88", "99999.99").forEach { v ->
                 VariableChip(label = v) {
-                    input = v
+                    balanceInput = v
                     runCatching { PublicConfigStore.put(WalletBalanceHook.KEY_VALUE, v, true) }
                 }
             }
         }
-
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             text = when {
-                input.isBlank() -> "当前为空：显示真实余额。"
-                invalid -> "格式无法解析，请填数字，如 8888.88"
-                else -> "将显示 ¥${WalletBalanceHook.formatCents(cents!!)}"
+                balanceInput.isBlank() -> "零钱：当前为空，显示真实余额。"
+                balanceInvalid -> "零钱：格式无法解析，请填数字，如 8888.88"
+                else -> "零钱：将显示 ¥${WalletBalanceHook.formatCents(balanceCents!!)}（服务页/钱包零钱）"
             },
-            color = if (invalid) Color(0xFFE53935) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            color = if (balanceInvalid) Color(0xFFE53935) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        // ── 零钱通 ──
+        ConfigSectionLabel("零钱通金额（元，独立于零钱）")
+        TextField(
+            value = lqtInput,
+            onValueChange = {
+                lqtInput = it
+                runCatching { PublicConfigStore.put(WalletBalanceHook.KEY_VALUE_LQT, it, true) }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(6.dp))
+        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            listOf("8888.88", "99999.99", "666666.00").forEach { v ->
+                VariableChip(label = v) {
+                    lqtInput = v
+                    runCatching { PublicConfigStore.put(WalletBalanceHook.KEY_VALUE_LQT, v, true) }
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = when {
+                lqtInput.isBlank() -> "零钱通：当前为空，显示真实余额。"
+                lqtInvalid -> "零钱通：格式无法解析，请填数字。"
+                else -> "零钱通：将显示 ¥${WalletBalanceHook.formatCents(lqtCents!!)}（零钱通详情/计划页）"
+            },
+            color = if (lqtInvalid) Color(0xFFE53935) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
             fontSize = 11.sp,
             modifier = Modifier.padding(horizontal = 4.dp)
         )
 
         Spacer(Modifier.height(8.dp))
         ConfigButton(text = "清空并还原真实余额", primary = false) {
-            input = ""
-            runCatching { PublicConfigStore.put(WalletBalanceHook.KEY_VALUE, "", true) }
+            balanceInput = ""
+            lqtInput = ""
+            runCatching {
+                PublicConfigStore.put(WalletBalanceHook.KEY_VALUE, "", true)
+                PublicConfigStore.put(WalletBalanceHook.KEY_VALUE_LQT, "", true)
+            }
             Toast.makeText(context, "已还原真实余额", Toast.LENGTH_SHORT).show()
         }
         Text(
-            text = "生效范围：钱包首页 / 零钱页 / 服务页金额控件。已打开的页面需退出重进一次。",
+            text = "生效范围：服务页 / 钱包零钱用「零钱金额」，零钱通详情页用「零钱通金额」。已打开的页面需退出重进一次。",
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             fontSize = 11.sp,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
