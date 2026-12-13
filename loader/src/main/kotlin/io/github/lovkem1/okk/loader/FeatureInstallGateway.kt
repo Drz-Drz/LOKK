@@ -31,6 +31,7 @@ import io.github.lovkem1.okk.loader.ui.OKKSettingsDialog
 import io.github.lovkem1.okk.core.hooks.InputStatsHook
 import io.github.lovkem1.okk.core.hooks.MemberTitleHook
 import io.github.lovkem1.okk.core.hooks.MomentsAdBlockHook
+import io.github.lovkem1.okk.core.hooks.MiniProgramSplashAdBlockHook
 import io.github.lovkem1.okk.core.hooks.ProfileIdHook
 import io.github.lovkem1.okk.core.hooks.SwipeDeleteKeepHook
 import io.github.lovkem1.okk.core.hooks.CloseFriendHook
@@ -136,6 +137,9 @@ object FeatureInstallGateway {
         }
         installIfOk("SimulateScan") {
             SimulateScanHook.install(cl)
+        }
+        installIfOk("MiniProgramSplashAd") {
+            MiniProgramSplashAdBlockHook.install(cl)
         }
         installIfOk("BlockTypingReport") {
             BlockTypingReportHook.install(ctx, cl, mp)
