@@ -63,22 +63,31 @@ object WalletBalanceHook {
 
     /**
      * 判断当前金额控件属于零钱通还是零钱。
-     * 1) Activity 类名含 Lqt → 零钱通详情页（WalletLqtDetailUI 等）
-     * 2) Activity 类名含 Balance（不含 Lqt）→ 零钱详情页（WalletBalanceManagerUI 等）
-     * 3) 其他（钱包列表页同 Activity 两行）→ View 树搜「零钱通」文字
+     * 1) Fragment getReportUrl() 含 LQTDetail/Lqt → 零钱通（RT 同源判据，最可靠）
+     * 2) Fragment getReportUrl() 含 BalanceEntry → 零钱
+     * 3) View 树搜「账户余额」→ 零钱通详情页；「我的零钱」→ 零钱明细页
+     * 4) View 树搜「零钱通」→ 零钱通（钱包列表页行标签）
+     * 5) Activity 类名兜底
      */
     private fun isLqtTarget(thisObj: Any?): Boolean {
-        val actName = runCatching { ActivityUtils.getTopMostActivity()?.javaClass?.name ?: "" }
-            .getOrDefault("")
+        // (1)(2) Fragment getReportUrl —— 详情页判据
+        val reportUrl = getFragmentReportUrl()
+        if (reportUrl != null) {
+            if (reportUrl.contains("LQTDetail", ignoreCase = true) ||
+                reportUrl.contains("Lqt", ignoreCase = true)) return true
+            if (reportUrl.contains("BalanceEntry", ignoreCase = true)) return false
+        }
 
-        // (1) Activity 类名：零钱通详情/计划页
-        if (actName.contains("Lqt", ignoreCase = true)) return true
-
-        // (2) Activity 类名：零钱详情页（WalletBalanceManagerUI 等）
-        if (actName.contains("Balance", ignoreCase = true)) return false
-
-        // (3) 钱包列表页：同 Activity 两行，用 View 树文字区分
+        // (3) 页面特定文字（详情页兜底）
         val view = resolveView(thisObj) ?: return false
+        var root: android.view.View = view
+        while (root.parent is android.view.View) {
+            root = root.parent as android.view.View
+        }
+        if (viewTreeContainsText(root, "账户余额", 8)) return true   // 零钱通详情页
+        if (viewTreeContainsText(root, "我的零钱", 8)) return false  // 零钱明细页
+
+        // (4) 钱包列表页：行标签「零钱通」
         var v: android.view.View? = view
         var depth = 0
         while (v != null && depth < 5) {
@@ -86,7 +95,36 @@ object WalletBalanceHook {
             v = v.parent as? android.view.View
             depth++
         }
-        return false
+
+        // (5) Activity 类名兜底
+        val actName = runCatching { ActivityUtils.getTopMostActivity()?.javaClass?.name ?: "" }
+            .getOrDefault("")
+        return actName.contains("Lqt", ignoreCase = true)
+    }
+
+    /** 取当前 Fragment 的 getReportUrl()（Kinda 框架 UIPageFragmentActivity → topShowFragment）。 */
+    private fun getFragmentReportUrl(): String? {
+        val act = ActivityUtils.getTopMostActivity() ?: return null
+        // 尝试 topShowFragment() → getReportUrl()
+        runCatching {
+            val m = act.javaClass.getMethod("topShowFragment")
+            m.isAccessible = true
+            val frag = m.invoke(act) ?: return null
+            val rm = frag.javaClass.getMethod("getReportUrl")
+            rm.isAccessible = true
+            return rm.invoke(frag) as? String
+        }
+        // 尝试 getFragmentList() → 取最后一个 → getReportUrl()
+        runCatching {
+            val m = act.javaClass.getMethod("getFragmentList")
+            m.isAccessible = true
+            val list = m.invoke(act) as? List<*> ?: return null
+            val frag = list.lastOrNull() ?: return null
+            val rm = frag.javaClass.getMethod("getReportUrl")
+            rm.isAccessible = true
+            return rm.invoke(frag) as? String
+        }
+        return null
     }
 
     /** 从 thisObj 解析真实 Android View（处理 KindaMoneyLoadingView 等包装类）。 */
