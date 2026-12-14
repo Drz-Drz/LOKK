@@ -61,16 +61,13 @@ object WalletBalanceHook {
     private fun active(): Boolean = isEnabled() &&
         (customBalance().isNotBlank() || customLqt().isNotBlank())
 
-    /** 缓存：金额控件实例 → 是否零钱通（WeakHashMap 防泄漏，同一控件只算一次） */
-    private val lqtCache: MutableMap<Any, Boolean> =
-        java.util.Collections.synchronizedMap(WeakHashMap())
-
-    /** 缓存：Activity → Fragment reportUrl */
+    /** 缓存：Activity → Fragment reportUrl（Activity 级缓存，不受 ViewHolder 复用影响） */
     private val reportUrlCache: MutableMap<Any, String?> =
         java.util.Collections.synchronizedMap(WeakHashMap())
 
     /**
-     * 判断当前金额控件属于零钱通还是零钱（带缓存，同一控件只计算一次）。
+     * 判断当前金额控件属于零钱通还是零钱。
+     * 不按控件实例缓存（ViewHolder 复用导致缓存错乱），但 reportUrl 按 Activity 缓存。
      * 1) Fragment getReportUrl() 含 LQTDetail/Lqt → 零钱通
      * 2) Fragment getReportUrl() 含 BalanceEntry → 零钱
      * 3) 控件附近 View 树搜「零钱通」/「账户余额」→ 零钱通；「我的零钱」→ 零钱
@@ -78,10 +75,7 @@ object WalletBalanceHook {
      */
     private fun isLqtTarget(thisObj: Any?): Boolean {
         if (thisObj == null) return false
-        lqtCache[thisObj]?.let { return it }
-        val result = computeIsLqt(thisObj)
-        lqtCache[thisObj] = result
-        return result
+        return computeIsLqt(thisObj)
     }
 
     private fun computeIsLqt(thisObj: Any): Boolean {
