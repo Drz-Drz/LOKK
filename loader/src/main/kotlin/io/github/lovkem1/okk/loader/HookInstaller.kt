@@ -21,6 +21,7 @@ object HookInstaller {
     /** 最近一次成功安装的 context/classLoader，供热重载新代际重放。 */
     @Volatile private var lastContext: Context? = null
     @Volatile private var lastClassLoader: ClassLoader? = null
+    @Volatile private var currentProcessName: String = ""
 
     /** 热重载时重置一次性标志，新代码代际可重新安装核心 hook。 */
     fun resetForHotReload() {
@@ -81,6 +82,7 @@ object HookInstaller {
         }
 
         xlog("handlePackage accepted: $processName source=$source")
+        currentProcessName = processName
         hookTinkerBaseContext(classLoader)
         hookApplicationOnCreate(classLoader)
     }
@@ -175,6 +177,14 @@ object HookInstaller {
     }
 
     private fun installCoreHooks(context: Context, classLoader: ClassLoader, reason: String) {
+        // ── 小程序子进程：只装广告拦截 hook，跳过全部 UI/主界面功能 ──
+        if (WeChatProcessPolicy.isAppBrandProcess(currentProcessName)) {
+            xlog("appbrand process detected: $currentProcessName, installing ad hooks only")
+            runCatching { PublicConfigStore.ensureDefaults(context.applicationContext ?: context) }
+            FeatureInstallGateway.installAppBrandOnly(context, classLoader, ModulePathHolder.modulePath)
+            return
+        }
+
         // 反重签校验必须在 CAS 之前：否则校验失败后标志位无法回滚，
         // 本进程后续 Application.onCreate 回调会全部跳过，模块静默失效。
         if (!LegitCheck.isLegit(context.applicationContext ?: context, ModulePathHolder.modulePath)) {

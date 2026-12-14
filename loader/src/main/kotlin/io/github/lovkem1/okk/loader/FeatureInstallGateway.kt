@@ -80,6 +80,24 @@ object FeatureInstallGateway {
     }
 
     /**
+     * 小程序子进程（:appbrand0..4）专属安装：只装广告拦截 hook。
+     * 广告逻辑跑在小程序进程里，主进程装 hook 无效（研究文档第六节实锤）。
+     */
+    fun installAppBrandOnly(context: Context, cl: ClassLoader, mp: String?) {
+        appContext = context.applicationContext ?: context
+        classLoader = cl
+        modulePath = mp
+        xlog("appbrand-only install begin")
+        installIfOk("MiniProgramSplashAd") {
+            MiniProgramSplashAdBlockHook.install(appContext!!, cl, mp)
+        }
+        installIfOk("PublicAccountAd") {
+            PublicAccountAdBlockHook.install(cl)
+        }
+        xlog("appbrand-only install done")
+    }
+
+    /**
      * 按当前 [CompatReportStore] 报告安装全部业务功能（只一次）。
      *
      * **必须分片执行**：微信升级后（如 8.0.79 → 8.0.80）DexKit 缓存 key 含版本号会全部失效，

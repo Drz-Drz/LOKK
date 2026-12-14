@@ -1,136 +1,102 @@
 package io.github.lovkem1.okk.core.hooks
 
-import android.app.Activity
-import android.os.Bundle
-import android.util.Log
-import io.github.lovkem1.okk.core.compat.DexKitSupport
+import android.content.Context
 import io.github.lovkem1.okk.core.startup.FeatureHookRegistry
 import io.github.lovkem1.okk.core.xposed.XC_MethodHook
 import io.github.lovkem1.okk.core.xposed.XposedBridge
 import io.github.lovkem1.okk.core.xposed.XposedHelpers
-import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 小程序去开屏广告（AppBrandSplashAd / 封面广告）。
+ * 小程序开屏广告去除（RT 原理重写）。
  *
- * 安全原则：只 hook 返回类型兼容的方法，绝不给 void/primitive 方法设 result。
+ * 不碰广告 View，也不请求/渲染广告：在微信自己的 clicfg 读取路径上把
+ * `clicfg_appbrand_ad_hot_start` 压成关闭，广告从源头不发生。
+ *
+ * 双 hook：
+ * 1. `gd1.d.b()` 静态 boolean 广告开关读取器 → false
+ * 2. `rc2.d.Ij(pa2.b0, int)` 通用 int getter → 目标键返回 0，其他键原样放行
+ *
+ * 只在小程序进程（:appbrand0..4）安装；契约校验失败时整体撤退。
  */
 object MiniProgramSplashAdBlockHook {
-    private const val TAG = "OKK-MiniSplashAd"
-    const val KEY = "remove_miniprogram_splash_ad"
+    private const val TAG = "OKK-MPSplashAd"
+    const val KEY_ENABLED = "remove_miniprogram_splash_ad"
+    private const val KEY_NAME = "clicfg_appbrand_ad_hot_start"
 
     private val installed = AtomicBoolean(false)
-    private val blocked = AtomicInteger(0)
-    private var hookCount = 0
-
-    private fun xlog(msg: String) {
-        Log.i(TAG, msg)
-        runCatching { ModuleLog.i(msg) }
-    }
 
     fun isEnabled(): Boolean =
-        runCatching { PublicConfigStore.getBoolean(KEY, false) }.getOrDefault(false)
+        runCatching { PublicConfigStore.getBoolean(KEY_ENABLED, false) }.getOrDefault(false)
 
-    fun install(context: android.content.Context, classLoader: ClassLoader, modulePath: String? = null) {
+    fun install(context: Context, classLoader: ClassLoader, modulePath: String? = null) {
         if (!installed.compareAndSet(false, true)) return
-        xlog("install enabled=${isEnabled()}")
 
-        // ── 1. 实验开关：锚点 → hook boolean 返回方法 → false ──
-        hookAnchor(context, classLoader, modulePath, "实验开关",
-            "canShowAppBrandAd, experiment value:%s")
+        val unhooks = mutableListOf<XC_MethodHook.Unhook>()
+        try {
+            val enumCls = XposedHelpers.findClass("pa2.c0", classLoader)
+            val keyField = enumCls.getDeclaredField("ql").also { it.isAccessible = true }
+            val hotKey = keyField.get(null)
+                ?: throw NoSuchFieldException("pa2.c0.ql is null")
 
-        // ── 2. 冷启动判定 ──
-        hookAnchor(context, classLoader, modulePath, "冷启动判定",
-            "checkCanShowAd, showAd experiment closed")
-
-        // ── 3. 热启动广告信息 ──
-        hookAnchor(context, classLoader, modulePath, "热启动广告信息",
-            "checkCanShowAdWhenResume, adInfo is null")
-
-        // ── 4. Activity 兜底（类名稳定）──
-        hookAdActivity(classLoader)
-
-        FeatureHookRegistry.reportEffective(
-            "MiniProgramSplashAd",
-            hookCount > 0,
-            "hooks=$hookCount enabled=${isEnabled()} blocked=${blocked.get()}"
-        )
-        xlog("install done: $hookCount hooks")
-    }
-
-    /**
-     * 用 DexKit 锚点定位方法，按返回类型安全 hook：
-     * - boolean → param.result = false
-     * - 对象类型 → param.result = null
-     * - void / primitive → 跳过（设 result 会崩）
-     */
-    private fun hookAnchor(
-        context: android.content.Context, cl: ClassLoader, mp: String?,
-        label: String, anchor: String
-    ) {
-        runCatching {
-            val method = DexKitSupport.findMethodByStrings(context, cl, mp, anchor)
-            if (method == null) {
-                xlog("[$label] method not found: ${anchor.take(40)}")
-                return
-            }
-            xlog("[$label] found: ${method.declaringClass.name}.${method.name}()${method.returnType.simpleName}")
-
-            // 安全检查：只 hook boolean 或对象返回类型
-            val ret = method.returnType
-            val canHook = ret == Boolean::class.javaPrimitiveType ||
-                ret == Boolean::class.java ||
-                (!ret.isPrimitive && ret != Void.TYPE)
-
-            if (!canHook) {
-                xlog("[$label] SKIP: return type ${ret.simpleName} not safe to override")
-                return
+            val name = runCatching {
+                hotKey.javaClass.getMethod("name").invoke(hotKey) as? String
+            }.getOrNull()
+            if (name != KEY_NAME) {
+                throw IllegalStateException("enum name mismatch: $name")
             }
 
-            val forcedResult: Any? = if (ret == Boolean::class.javaPrimitiveType || ret == Boolean::class.java) false else null
+            val boolCls = XposedHelpers.findClass("gd1.d", classLoader)
+            val boolReader = boolCls.getDeclaredMethod("b").also { it.isAccessible = true }
+            if (!Modifier.isStatic(boolReader.modifiers) ||
+                boolReader.returnType != java.lang.Boolean.TYPE
+            ) {
+                throw IllegalStateException("boolean reader signature mismatch")
+            }
 
-            method.isAccessible = true
-            XposedBridge.hookMethod(method, object : XC_MethodHook() {
+            val keyParam = XposedHelpers.findClass("pa2.b0", classLoader)
+            val cfgCls = XposedHelpers.findClass("rc2.d", classLoader)
+            val intGetter = cfgCls.getDeclaredMethod("Ij", keyParam, Integer.TYPE)
+                .also { it.isAccessible = true }
+            if (Modifier.isStatic(intGetter.modifiers) ||
+                intGetter.returnType != java.lang.Integer.TYPE ||
+                !intGetter.parameterTypes[0].isAssignableFrom(enumCls)
+            ) {
+                throw IllegalStateException("int getter signature mismatch")
+            }
+
+            unhooks += XposedBridge.hookMethod(boolReader, object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!isEnabled()) return
-                    param.result = forcedResult
-                    logBlocked("[$label] ${method.name}() -> $forcedResult")
+                    if (isEnabled()) param.result = false
                 }
             })
-            hookCount++
-            xlog("[$label] hooked OK")
-        }.onFailure { xlog("[$label] fail: ${it.message}") }
-    }
 
-    /** Activity 兜底：只 hook onCreate，安全 finish */
-    private fun hookAdActivity(cl: ClassLoader) {
-        runCatching {
-            val ui = XposedHelpers.findClass(
-                "com.tencent.mm.plugin.appbrand.ad.ui.AppBrandAdUI", cl
+            unhooks += XposedBridge.hookMethod(intGetter, object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    if (!isEnabled()) return
+                    if (param.args.getOrNull(0) === hotKey) param.result = 0
+                }
+            })
+
+            FeatureHookRegistry.reportEffective(
+                "MiniProgramSplashAd",
+                true,
+                "clicfg=$KEY_NAME enum=pa2.c0.ql staticBool=gd1.d.b intGetter=rc2.d.Ij"
             )
-            XposedHelpers.findAndHookMethod(
-                ui, "onCreate", Bundle::class.java,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        if (!isEnabled()) return
-                        val act = param.thisObject as? Activity ?: return
-                        if (!act.isFinishing && !act.isDestroyed) {
-                            act.finish()
-                            logBlocked("[Activity] AppBrandAdUI.onCreate -> finish()")
-                        }
-                    }
-                })
-            hookCount++
-            xlog("[Activity] hooked AppBrandAdUI.onCreate")
-        }.onFailure { xlog("[Activity] hook fail: ${it.message}") }
+            xlog("installed: bool reader + int getter, enabled=${isEnabled()}")
+        } catch (t: Throwable) {
+            unhooks.forEach { runCatching { it.unhook() } }
+            FeatureHookRegistry.reportEffective(
+                "MiniProgramSplashAd",
+                false,
+                "契约不匹配: ${t.javaClass.simpleName}: ${t.message}"
+            )
+            xlog("小程序开屏广告开关契约不匹配: ${t.javaClass.simpleName}: ${t.message}")
+        }
     }
 
-    private fun logBlocked(msg: String) {
-        val c = blocked.incrementAndGet()
-        if (c <= 5 || c % 50 == 0) xlog("blocked #$c: $msg")
+    private fun xlog(msg: String) {
+        ModuleLog.d("$TAG: $msg")
     }
-
-    fun status(): String = "hooks=$hookCount enabled=${isEnabled()} blocked=${blocked.get()}"
 }
