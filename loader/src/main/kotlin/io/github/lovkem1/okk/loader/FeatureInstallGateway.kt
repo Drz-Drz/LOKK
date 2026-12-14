@@ -87,13 +87,18 @@ object FeatureInstallGateway {
         appContext = context.applicationContext ?: context
         classLoader = cl
         modulePath = mp
-        xlog("appbrand-only install begin")
-        installIfOk("MiniProgramSplashAd") {
-            MiniProgramSplashAdBlockHook.install(appContext!!, cl, mp)
-        }
-        installIfOk("PublicAccountAd") {
-            PublicAccountAdBlockHook.install(cl)
-        }
+        xlog("appbrand-only install begin (direct, not queued)")
+        // 小程序进程必须同步直接装，不能走 pending 队列（广告可能在队列排空前就展示）
+        runCatching {
+            FeatureHookRegistry.installIsolated("MiniProgramSplashAd") {
+                MiniProgramSplashAdBlockHook.install(appContext!!, cl, mp)
+            }
+        }.onFailure { xlog("MiniProgramSplashAd install fail: ${it.message}") }
+        runCatching {
+            FeatureHookRegistry.installIsolated("PublicAccountAd") {
+                PublicAccountAdBlockHook.install(cl)
+            }
+        }.onFailure { xlog("PublicAccountAd install fail: ${it.message}") }
         xlog("appbrand-only install done")
     }
 

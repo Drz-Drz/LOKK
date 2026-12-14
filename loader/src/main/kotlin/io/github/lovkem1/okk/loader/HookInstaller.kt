@@ -83,8 +83,76 @@ object HookInstaller {
 
         xlog("handlePackage accepted: $processName source=$source")
         currentProcessName = processName
+
+        // ── 小程序进程：不等 Application.onCreate，直接同步装广告 hook ──
+        if (WeChatProcessPolicy.isAppBrandProcess(processName)) {
+            xlog("appbrand process: installing ad hooks immediately")
+            // 先 hook attachBaseContext 拿 Context，同时给一个延迟兜底
+            hookAppBrandDirectInstall(classLoader)
+            return
+        }
+
         hookTinkerBaseContext(classLoader)
         hookApplicationOnCreate(classLoader)
+    }
+
+    /**
+     * 小程序进程直接安装广告 hook。
+     * 1. hook Application.attachBaseContext → 最早拿到 Context → 同步装
+     * 2. 延迟 2s 兜底：若 attachBaseContext 没触发，用 ActivityThread 的 Context
+     */
+    private fun hookAppBrandDirectInstall(classLoader: ClassLoader) {
+        var installed = false
+
+        // 路径 1: Application.attachBaseContext
+        try {
+            XposedHelpers.findAndHookMethod(
+                "android.app.Application",
+                classLoader,
+                "attachBaseContext",
+                Context::class.java,
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        if (installed) return
+                        val ctx = param.args.getOrNull(0) as? Context ?: return
+                        if (ctx.packageName != "com.tencent.mm") return
+                        installed = true
+                        xlog("appbrand: attachBaseContext → installing ad hooks")
+                        runCatching { PublicConfigStore.ensureDefaults(ctx) }
+                        FeatureInstallGateway.installAppBrandOnly(ctx, classLoader, ModulePathHolder.modulePath)
+                    }
+                }
+            )
+            xlog("appbrand: hooked Application.attachBaseContext")
+        } catch (e: Throwable) {
+            xlog("appbrand: attachBaseContext hook fail: ${e.message}")
+        }
+
+        // 路径 2: 延迟兜底——从 ActivityThread 拿 Context
+        Thread {
+            for (i in 0 until 20) {
+                Thread.sleep(1000)
+                if (installed) break
+                runCatching {
+                    val at = Class.forName("android.app.ActivityThread")
+                    val current = at.getMethod("currentApplication").invoke(null) as? Application
+                    val ctx = current ?: at.getMethod("currentActivityThread")
+                        .invoke(null)?.let {
+                            it.javaClass.getMethod("getSystemContext").invoke(it) as? Context
+                        }
+                    if (ctx != null && ctx.packageName == "com.tencent.mm") {
+                        installed = true
+                        xlog("appbrand: fallback timer → installing ad hooks (attempt ${i + 1})")
+                        runCatching { PublicConfigStore.ensureDefaults(ctx) }
+                        FeatureInstallGateway.installAppBrandOnly(ctx, classLoader, ModulePathHolder.modulePath)
+                    }
+                }
+            }
+        }.apply {
+            isDaemon = true
+            name = "LOKK-appbrand-fallback"
+            start()
+        }
     }
 
     private fun hookTinkerBaseContext(classLoader: ClassLoader) {
