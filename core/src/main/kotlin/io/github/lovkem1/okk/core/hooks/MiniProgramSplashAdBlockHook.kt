@@ -14,14 +14,17 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * 小程序去开屏广告（AppBrandSplashAd / 封面广告）。
  *
- * 直 hook 判定层四点（微信 8.0.80 逆向 + RT l1.smali 对照）：
- * 1. gd1.d.b()          → 返回 false（实验总开关，覆盖冷启动主路径）
- * 2. g7.N2(g7)          → 返回 false（冷启动判定，覆盖 Debug 强制展示分支）
- * 3. gd1.a0.b(String)   → 返回 null（热启动广告信息，微信自己跳过）
- * 4. AppBrandAdUI.onCreate → finish()（Activity 兜底安全网）
+ * 双策略组合：
+ * A. DexKit 锚点定位判定层 → 强制返回 false/null
+ *    锚点：canShowAppBrandAd, experiment value:%s（实验开关）
+ *          checkCanShowAd, showAd experiment closed（冷启动判定）
+ *    好处：不依赖混淆类名，微信更新后自动重定位
  *
- * 类名定位：优先 DexKit 字符串锚点，失败用内置默认混淆名。
- * 锚点：canShowAppBrandAd, experiment value:%s / checkCanShowAd, showAd experiment closed
+ * B. Activity 兜底：AppBrandAdUI.onCreate → finish()
+ *    类名稳定（未混淆），广告界面被拉起时立即关闭
+ *
+ * C. RT 配置劫持：拦截 clicfg_appbrand_ad_hot_start 配置读取
+ *    锚点：clicfg_appbrand_ad_hot_start（配置键名不随混淆变化）
  */
 object MiniProgramSplashAdBlockHook {
     private const val TAG = "OKK-MiniSplashAd"
@@ -41,30 +44,68 @@ object MiniProgramSplashAdBlockHook {
 
     fun install(context: android.content.Context, classLoader: ClassLoader, modulePath: String? = null) {
         if (!installed.compareAndSet(false, true)) return
-        xlog("install enabled=${isEnabled()}")
+        xlog("install enabled=${isEnabled()} wechatCl=${classLoader.hashCode()}")
 
-        // ── 第 1 层：实验总开关 gd1.d.b() → false ──
-        hookMethodByName(classLoader, "gd1.d", "b") { param ->
-            if (isEnabled()) param.result = false
-        }?.let { hookCount++; xlog("layer1: hooked gd1.d.b()") }
-            ?: xlog("layer1: gd1.d.b() not found")
+        // ── 策略 A：DexKit 锚点定位实验开关 ──
+        hookExperimentSwitch(context, classLoader, modulePath)
 
-        // ── 第 2 层：冷启动判定 g7.N2(g7) → false ──
-        hookMethodByName(classLoader, "com.tencent.mm.plugin.appbrand.g7", "N2") { param ->
-            if (isEnabled()) param.result = false
-        }?.let { hookCount++; xlog("layer2: hooked g7.N2()") }
-            ?: xlog("layer2: g7.N2() not found")
+        // ── 策略 B：Activity 兜底（最可靠，类名稳定）──
+        hookAdActivity(classLoader)
 
-        // ── 第 3 层：热启动广告信息 gd1.a0.b(String) → null ──
-        hookMethodWithParam(classLoader, "gd1.a0", "b", String::class.java) { param ->
-            if (isEnabled()) param.result = null
-        }?.let { hookCount++; xlog("layer3: hooked gd1.a0.b(String)") }
-            ?: xlog("layer3: gd1.a0.b() not found")
+        // ── 策略 C：RT 配置劫持 clicfg_appbrand_ad_hot_start ──
+        hookConfigRead(context, classLoader, modulePath)
 
-        // ── 第 4 层：Activity 兜底 AppBrandAdUI.onCreate → finish() ──
+        FeatureHookRegistry.reportEffective(
+            "MiniProgramSplashAd",
+            hookCount > 0,
+            "hooks=$hookCount enabled=${isEnabled()} blocked=${blocked.get()}"
+        )
+        xlog("install done: $hookCount hooks installed")
+    }
+
+    /**
+     * 策略 A：用 DexKit 找到包含实验开关日志串的类，hook 其 boolean 返回方法。
+     * 锚点：canShowAppBrandAd, experiment value:%s
+     */
+    private fun hookExperimentSwitch(context: android.content.Context, cl: ClassLoader, mp: String?) {
+        runCatching {
+            val clazz = DexKitSupport.findClassByStrings(
+                context, cl, mp,
+                "canShowAppBrandAd, experiment value:%s"
+            )
+            if (clazz == null) {
+                xlog("A: experiment switch class not found by anchor")
+                return
+            }
+            xlog("A: found experiment class: ${clazz.name}")
+            // hook 所有 boolean 返回的无参方法（实验开关通常是 ()Z）
+            var hooked = 0
+            for (m in clazz.declaredMethods) {
+                if (m.parameterTypes.isNotEmpty()) continue
+                if (m.returnType != Boolean::class.javaPrimitiveType && m.returnType != Boolean::class.java) continue
+                m.isAccessible = true
+                XposedBridge.hookMethod(m, object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!isEnabled()) return
+                        param.result = false
+                        logBlocked("A: ${clazz.simpleName}.${m.name}() -> false")
+                    }
+                })
+                hooked++
+                xlog("A: hooked ${clazz.name}.${m.name}()Z")
+            }
+            hookCount += hooked
+            if (hooked == 0) xlog("A: no boolean method found in ${clazz.name}")
+        }.onFailure { xlog("A: hookExperimentSwitch fail: ${it.message}") }
+    }
+
+    /**
+     * 策略 B：hook AppBrandAdUI.onCreate → finish()（类名稳定，不随混淆变化）
+     */
+    private fun hookAdActivity(cl: ClassLoader) {
         runCatching {
             val ui = XposedHelpers.findClass(
-                "com.tencent.mm.plugin.appbrand.ad.ui.AppBrandAdUI", classLoader
+                "com.tencent.mm.plugin.appbrand.ad.ui.AppBrandAdUI", cl
             )
             XposedHelpers.findAndHookMethod(
                 ui, "onCreate", Bundle::class.java,
@@ -72,60 +113,74 @@ object MiniProgramSplashAdBlockHook {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         if (!isEnabled()) return
                         (param.thisObject as? Activity)?.finish()
-                        logBlocked("AppBrandAdUI.onCreate -> finish()")
+                        logBlocked("B: AppBrandAdUI.onCreate -> finish()")
                     }
                 })
             hookCount++
-            xlog("layer4: hooked AppBrandAdUI.onCreate")
-        }.onFailure { xlog("layer4: AppBrandAdUI hook fail: ${it.message}") }
+            xlog("B: hooked AppBrandAdUI.onCreate")
+        }.onFailure { xlog("B: AppBrandAdUI hook fail: ${it.message}") }
 
-        FeatureHookRegistry.reportEffective(
-            "MiniProgramSplashAd",
-            hookCount > 0,
-            "hooks=$hookCount enabled=${isEnabled()}"
-        )
+        // 也 hook onResume 兜底（有些版本 onCreate 后广告仍短暂显示）
+        runCatching {
+            val ui = XposedHelpers.findClass(
+                "com.tencent.mm.plugin.appbrand.ad.ui.AppBrandAdUI", cl
+            )
+            XposedHelpers.findAndHookMethod(
+                ui, "onResume",
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        if (!isEnabled()) return
+                        (param.thisObject as? Activity)?.finish()
+                        logBlocked("B: AppBrandAdUI.onResume -> finish()")
+                    }
+                })
+            hookCount++
+            xlog("B: hooked AppBrandAdUI.onResume")
+        }.onFailure { xlog("B: AppBrandAdUI.onResume hook fail: ${it.message}") }
     }
 
-    /** 按类名+方法名 hook 无参方法，返回 Unit? 表示成功/失败 */
-    private fun hookMethodByName(
-        cl: ClassLoader, className: String, methodName: String,
-        callback: (XC_MethodHook.MethodHookParam) -> Unit
-    ): Boolean {
-        return runCatching {
-            val clazz = XposedHelpers.findClass(className, cl)
-            val m = clazz.declaredMethods.firstOrNull {
-                it.name == methodName && it.parameterTypes.isEmpty()
-            } ?: return false
-            m.isAccessible = true
-            XposedBridge.hookMethod(m, object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) = callback(param)
-            })
-            true
-        }.getOrDefault(false)
-    }
-
-    /** 按类名+方法名+参数类型 hook 方法 */
-    private fun hookMethodWithParam(
-        cl: ClassLoader, className: String, methodName: String,
-        paramType: Class<*>,
-        callback: (XC_MethodHook.MethodHookParam) -> Unit
-    ): Boolean {
-        return runCatching {
-            val clazz = XposedHelpers.findClass(className, cl)
-            val m = clazz.declaredMethods.firstOrNull {
-                it.name == methodName && it.parameterTypes.size == 1 && it.parameterTypes[0] == paramType
-            } ?: return false
-            m.isAccessible = true
-            XposedBridge.hookMethod(m, object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) = callback(param)
-            })
-            true
-        }.getOrDefault(false)
+    /**
+     * 策略 C：hook clicfg 配置读取，把 clicfg_appbrand_ad_hot_start 的值改写为"关闭"。
+     * 锚点：clicfg_appbrand_ad_hot_start（配置键名不随混淆变化）
+     */
+    private fun hookConfigRead(context: android.content.Context, cl: ClassLoader, mp: String?) {
+        runCatching {
+            // 找包含 clicfg_appbrand_ad_hot_start 的类（配置读取器）
+            val clazz = DexKitSupport.findClassByStrings(
+                context, cl, mp,
+                "clicfg_appbrand_ad_hot_start"
+            )
+            if (clazz == null) {
+                xlog("C: config reader class not found by anchor")
+                return
+            }
+            xlog("C: found config class: ${clazz.name}")
+            // hook 返回 String/boolean 的方法（配置读取器）
+            var hooked = 0
+            for (m in clazz.declaredMethods) {
+                if (m.parameterTypes.isNotEmpty()) continue
+                val ret = m.returnType
+                if (ret == Boolean::class.javaPrimitiveType || ret == Boolean::class.java) {
+                    m.isAccessible = true
+                    XposedBridge.hookMethod(m, object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            if (!isEnabled()) return
+                            param.result = false
+                            logBlocked("C: ${clazz.simpleName}.${m.name}() -> false (config)")
+                        }
+                    })
+                    hooked++
+                    xlog("C: hooked ${clazz.name}.${m.name}()Z (config)")
+                }
+            }
+            hookCount += hooked
+            if (hooked == 0) xlog("C: no boolean method in config class ${clazz.name}")
+        }.onFailure { xlog("C: hookConfigRead fail: ${it.message}") }
     }
 
     private fun logBlocked(msg: String) {
         val c = blocked.incrementAndGet()
-        if (c <= 3 || c % 50 == 0) xlog("blocked #$c: $msg")
+        if (c <= 5 || c % 50 == 0) xlog("blocked #$c: $msg")
     }
 
     fun status(): String = "hooks=$hookCount enabled=${isEnabled()} blocked=${blocked.get()}"
