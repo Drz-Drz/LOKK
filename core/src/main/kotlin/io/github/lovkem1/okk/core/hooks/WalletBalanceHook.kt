@@ -92,14 +92,14 @@ object WalletBalanceHook {
             if (reportUrl.contains("BalanceEntry", ignoreCase = true)) return false
         }
 
-        // (3) 控件附近搜文字（只搜父链 2 层）
+        // (3) 控件附近搜文字（父链 4 层，子树深度 3——覆盖行标签和详情页标题）
         val view = resolveView(thisObj) ?: return false
         var v: android.view.View? = view
         var depth = 0
-        while (v != null && depth < 2) {
-            if (viewTreeContainsText(v, "零钱通", 2)) return true
-            if (viewTreeContainsText(v, "账户余额", 2)) return true
-            if (viewTreeContainsText(v, "我的零钱", 2)) return false
+        while (v != null && depth < 4) {
+            if (viewTreeContainsText(v, "零钱通", 3)) return true
+            if (viewTreeContainsText(v, "账户余额", 3)) return true
+            if (viewTreeContainsText(v, "我的零钱", 3)) return false
             v = v.parent as? android.view.View
             depth++
         }
