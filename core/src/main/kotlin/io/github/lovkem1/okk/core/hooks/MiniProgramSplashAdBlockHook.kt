@@ -8,19 +8,14 @@ import io.github.lovkem1.okk.core.startup.FeatureHookRegistry
 import io.github.lovkem1.okk.core.xposed.XC_MethodHook
 import io.github.lovkem1.okk.core.xposed.XposedBridge
 import io.github.lovkem1.okk.core.xposed.XposedHelpers
+import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 小程序去开屏广告（AppBrandSplashAd / 封面广告）。
  *
- * 用 DexKit 锚点精确定位方法（非类），逐一 hook：
- * 1. 实验开关：锚点 "canShowAppBrandAd, experiment value:%s" → 返回 false
- * 2. 冷启动判定：锚点 "checkCanShowAd, showAd experiment closed" → 返回 false
- * 3. 热启动广告信息：锚点 "checkCanShowAdWhenResume, adInfo is null" → 返回 null
- * 4. JS API 回调：锚点 "showSplashAd, appId:%s, show:%s, errCode:%s" → show=false
- * 5. Activity 兜底：AppBrandAdUI.onCreate/onResume → finish()
- * 6. 硬编码兜底：gd1.d.b() / g7.N2() / gd1.a0.b()
+ * 安全原则：只 hook 返回类型兼容的方法，绝不给 void/primitive 方法设 result。
  */
 object MiniProgramSplashAdBlockHook {
     private const val TAG = "OKK-MiniSplashAd"
@@ -42,29 +37,20 @@ object MiniProgramSplashAdBlockHook {
         if (!installed.compareAndSet(false, true)) return
         xlog("install enabled=${isEnabled()}")
 
-        // ── 1. 实验开关（锚点精确定位方法）──
-        hookByAnchor(context, classLoader, modulePath, "实验开关",
-            "canShowAppBrandAd, experiment value:%s", false)
+        // ── 1. 实验开关：锚点 → hook boolean 返回方法 → false ──
+        hookAnchor(context, classLoader, modulePath, "实验开关",
+            "canShowAppBrandAd, experiment value:%s")
 
         // ── 2. 冷启动判定 ──
-        hookByAnchor(context, classLoader, modulePath, "冷启动判定",
-            "checkCanShowAd, showAd experiment closed", false)
+        hookAnchor(context, classLoader, modulePath, "冷启动判定",
+            "checkCanShowAd, showAd experiment closed")
 
         // ── 3. 热启动广告信息 ──
-        hookByAnchor(context, classLoader, modulePath, "热启动广告信息",
-            "checkCanShowAdWhenResume, adInfo is null", null)
+        hookAnchor(context, classLoader, modulePath, "热启动广告信息",
+            "checkCanShowAdWhenResume, adInfo is null")
 
-        // ── 4. JS API 回调 ──
-        hookByAnchor(context, classLoader, modulePath, "JS API 回调",
-            "showSplashAd, appId:%s, show:%s, errCode:%s", false)
-
-        // ── 5. Activity 兜底 ──
+        // ── 4. Activity 兜底（类名稳定）──
         hookAdActivity(classLoader)
-
-        // ── 6. 硬编码兜底 ──
-        hookByClassName(classLoader, "gd1.d", "b", false)
-        hookByClassName(classLoader, "com.tencent.mm.plugin.appbrand.g7", "N2", false)
-        hookByClassName(classLoader, "gd1.a0", "b", null)
 
         FeatureHookRegistry.reportEffective(
             "MiniProgramSplashAd",
@@ -75,83 +61,70 @@ object MiniProgramSplashAdBlockHook {
     }
 
     /**
-     * 用 DexKit 锚点精确定位方法并 hook。
-     * findMethodByStrings 找到的是包含该字符串的方法本身。
+     * 用 DexKit 锚点定位方法，按返回类型安全 hook：
+     * - boolean → param.result = false
+     * - 对象类型 → param.result = null
+     * - void / primitive → 跳过（设 result 会崩）
      */
-    private fun hookByAnchor(
+    private fun hookAnchor(
         context: android.content.Context, cl: ClassLoader, mp: String?,
-        label: String, anchor: String, forcedResult: Any?
+        label: String, anchor: String
     ) {
         runCatching {
             val method = DexKitSupport.findMethodByStrings(context, cl, mp, anchor)
             if (method == null) {
-                xlog("[$label] method not found by anchor: ${anchor.take(40)}")
+                xlog("[$label] method not found: ${anchor.take(40)}")
                 return
             }
-            xlog("[$label] found: ${method.declaringClass.name}.${method.name}(${method.parameterTypes.map { it.simpleName }})${method.returnType.simpleName}")
+            xlog("[$label] found: ${method.declaringClass.name}.${method.name}()${method.returnType.simpleName}")
+
+            // 安全检查：只 hook boolean 或对象返回类型
+            val ret = method.returnType
+            val canHook = ret == Boolean::class.javaPrimitiveType ||
+                ret == Boolean::class.java ||
+                (!ret.isPrimitive && ret != Void.TYPE)
+
+            if (!canHook) {
+                xlog("[$label] SKIP: return type ${ret.simpleName} not safe to override")
+                return
+            }
+
+            val forcedResult: Any? = if (ret == Boolean::class.javaPrimitiveType || ret == Boolean::class.java) false else null
+
             method.isAccessible = true
             XposedBridge.hookMethod(method, object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (!isEnabled()) return
-                    if (forcedResult != null || method.returnType != Void.TYPE) {
-                        param.result = forcedResult
-                    }
-                    logBlocked("[$label] ${method.name} -> $forcedResult")
+                    param.result = forcedResult
+                    logBlocked("[$label] ${method.name}() -> $forcedResult")
                 }
             })
             hookCount++
             xlog("[$label] hooked OK")
-        }.onFailure { xlog("[$label] hook fail: ${it.message}") }
+        }.onFailure { xlog("[$label] fail: ${it.message}") }
     }
 
-    /** 硬编码兜底：按类名+方法名 hook */
-    private fun hookByClassName(cl: ClassLoader, className: String, methodName: String, forcedResult: Any?) {
-        runCatching {
-            val clazz = XposedHelpers.findClass(className, cl)
-            for (m in clazz.declaredMethods) {
-                if (m.name != methodName) continue
-                // 匹配无参或单参方法
-                if (m.parameterTypes.isEmpty() || m.parameterTypes.size == 1) {
-                    m.isAccessible = true
-                    XposedBridge.hookMethod(m, object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            if (!isEnabled()) return
-                            if (forcedResult != null || m.returnType != Void.TYPE) {
-                                param.result = forcedResult
-                            }
-                            logBlocked("[fallback] ${className}.${methodName} -> $forcedResult")
-                        }
-                    })
-                    hookCount++
-                    xlog("[fallback] hooked ${clazz.name}.${m.name}(${m.parameterTypes.map { it.simpleName }})")
-                }
-            }
-        }.onFailure { xlog("[fallback] ${className}.${methodName} fail: ${it.message}") }
-    }
-
-    /** Activity 兜底 */
+    /** Activity 兜底：只 hook onCreate，安全 finish */
     private fun hookAdActivity(cl: ClassLoader) {
-        for (method in listOf("onCreate", "onResume", "onStart", "onPostCreate")) {
-            runCatching {
-                val ui = XposedHelpers.findClass(
-                    "com.tencent.mm.plugin.appbrand.ad.ui.AppBrandAdUI", cl
-                )
-                val params = if (method == "onCreate") arrayOf(Bundle::class.java) else emptyArray()
-                XposedHelpers.findAndHookMethod(
-                    ui, method, *params,
-                    object : XC_MethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
-                            if (!isEnabled()) return
-                            (param.thisObject as? Activity)?.let {
-                                if (!it.isFinishing) it.finish()
-                            }
-                            logBlocked("[Activity] AppBrandAdUI.$method -> finish()")
+        runCatching {
+            val ui = XposedHelpers.findClass(
+                "com.tencent.mm.plugin.appbrand.ad.ui.AppBrandAdUI", cl
+            )
+            XposedHelpers.findAndHookMethod(
+                ui, "onCreate", Bundle::class.java,
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        if (!isEnabled()) return
+                        val act = param.thisObject as? Activity ?: return
+                        if (!act.isFinishing && !act.isDestroyed) {
+                            act.finish()
+                            logBlocked("[Activity] AppBrandAdUI.onCreate -> finish()")
                         }
-                    })
-                hookCount++
-                xlog("[Activity] hooked AppBrandAdUI.$method")
-            }.onFailure { xlog("[Activity] AppBrandAdUI.$method fail: ${it.message}") }
-        }
+                    }
+                })
+            hookCount++
+            xlog("[Activity] hooked AppBrandAdUI.onCreate")
+        }.onFailure { xlog("[Activity] hook fail: ${it.message}") }
     }
 
     private fun logBlocked(msg: String) {
