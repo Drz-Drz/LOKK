@@ -8,20 +8,20 @@ import io.github.lovkem1.okk.core.startup.FeatureHookRegistry
 import io.github.lovkem1.okk.core.xposed.XC_MethodHook
 import io.github.lovkem1.okk.core.xposed.XposedBridge
 import io.github.lovkem1.okk.core.xposed.XposedHelpers
+import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 小程序去开屏广告（AppBrandSplashAd / 封面广告）。
+ * 小程序去开屏广告（参考 WeKit RemoveSplashAds 实现）。
  *
- * 用 DexKit 字符串锚点动态定位，不依赖硬编码混淆类名。
- *
- * 三层防御：
- * 1. 实验总开关 `gd1.d.b()` → false（锚点: canShowAppBrandAd）
- * 2. 冷启动判定 `g7.N2()` → false（锚点: checkCanShowAd, showAd experiment closed）
- * 3. Activity 兜底 `AppBrandAdUI.onCreate` → finish
- *
- * 只在小程序进程（:appbrand0..4）安装；每层独立，失败不阻断其他层。
+ * 5 层 DexKit 锚点 hook + Activity 兜底：
+ * 1. isAdContact → false（广告联系人判定）
+ * 2. checkCanShowAd → false（冷启动展示判定）
+ * 3. AdDataCallback → null（阻止广告数据写入 worker）
+ * 4. SendShouldShowAd displayMode=2 → null（热启动/切回前台）
+ * 5. ShowSplashAd → 改 JSONObject show=false（让原方法走 closeSplashAdImmediately）
+ * 6. AppBrandAdUI.onCreate → finish() + result=null
  */
 object MiniProgramSplashAdBlockHook {
     private const val TAG = "OKK-MPSplashAd"
@@ -43,17 +43,55 @@ object MiniProgramSplashAdBlockHook {
         if (!installed.compareAndSet(false, true)) return
         xlog("install begin enabled=${isEnabled()}")
 
-        // ── 第 1 层：实验总开关 ──
+        // ── 1. 广告联系人判定 ──
         hookByAnchor(context, classLoader, modulePath,
-            "实验总开关",
-            "canShowAppBrandAd, experiment value:%s")
+            "广告联系人", listOf(
+                "MicroMsg.AppBrandAdUtils[AppBrandSplashAd]",
+                "isAdContact, appId:%s, canShowAd:%s"
+            )) { param ->
+                param.result = false
+            }
 
-        // ── 第 2 层：冷启动判定（覆盖 Debug 强制展示分支）──
+        // ── 2. 冷启动展示判定 ──
         hookByAnchor(context, classLoader, modulePath,
-            "冷启动判定",
-            "checkCanShowAd, showAd experiment closed")
+            "冷启动判定", listOf(
+                "MicroMsg.AppBrandAdUtils[AppBrandSplashAd]",
+                "checkCanShowAd, show ad (splash ad debug mode open)"
+            )) { param ->
+                param.result = false
+            }
 
-        // ── 第 3 层：Activity 兜底（类名稳定）──
+        // ── 3. 广告数据回调兜底（阻止广告数据写入 worker）──
+        hookByAnchor(context, classLoader, modulePath,
+            "广告数据回调", listOf(
+                "MicroMsg.AppBrand.JsApiAdOperateWXData[AppBrandSplashAd]",
+                "cgi callback, callbackId:%s, service not running or preloaded"
+            )) { param ->
+                param.result = null
+            }
+
+        // ── 4. 热启动/切回前台广告展示 ──
+        hookByAnchor(context, classLoader, modulePath,
+            "热启动展示", listOf(
+                "MicroMsg.AppBrandSplashAdLogic[AppBrandSplashAd]",
+                "sendShouldShowAdWhenLaunchIfNeed, can not show ad, reason: %d, appId:%s",
+                "sendShouldShowAdIfNeed, displayMode:%s  appId:%s, may show ad, preloadedService:%s"
+            )) { param ->
+                if (param.args.getOrNull(0) as? Int == 2) {
+                    param.result = null
+                }
+            }
+
+        // ── 5. 最终展示回调（改 JSONObject show=false，让原方法走 closeSplashAdImmediately）──
+        hookByAnchor(context, classLoader, modulePath,
+            "展示回调", listOf(
+                "MicroMsg.AppBrand.JsApiShowSplashAd[AppBrandSplashAd]",
+                "showSplashAd, show splash ad"
+            )) { param ->
+                (param.args.getOrNull(1) as? JSONObject)?.put("show", false)
+            }
+
+        // ── 6. Activity 兜底 ──
         hookAdActivity(classLoader)
 
         val effective = hookCount.get() > 0
@@ -67,43 +105,54 @@ object MiniProgramSplashAdBlockHook {
 
     /**
      * 按字符串锚点定位方法并 hook。
-     * 只 hook boolean 返回类型的方法 → param.result = false。
-     * void/primitive 其他类型跳过（设 result 会崩）。
+     * 使用 findMethodsByStrings（返回多个候选），按声明类/方法名过滤。
      */
     private fun hookByAnchor(
         context: android.content.Context,
         classLoader: ClassLoader,
         modulePath: String?,
         label: String,
-        anchor: String
+        anchors: List<String>,
+        action: (XC_MethodHook.MethodHookParam) -> Unit
     ) {
         runCatching {
-            val method = DexKitSupport.findMethodByStrings(context, classLoader, modulePath, anchor)
-            if (method == null) {
-                xlog("[$label] NOT FOUND: $anchor")
-                return
-            }
-            xlog("[$label] found: ${method.declaringClass.name}.${method.name}() → ${method.returnType.simpleName}")
-
-            // 安全检查：只 hook boolean 返回类型
-            if (method.returnType != Boolean::class.javaPrimitiveType &&
-                method.returnType != Boolean::class.java
-            ) {
-                xlog("[$label] SKIP: return type ${method.returnType.simpleName} not boolean")
+            val methods = DexKitSupport.findMethodsByStrings(
+                context, classLoader, modulePath, *anchors.toTypedArray()
+            )
+            if (methods.isEmpty()) {
+                xlog("[$label] NOT FOUND: ${anchors.joinToString(" | ")}")
                 return
             }
 
-            method.isAccessible = true
-            XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!isEnabled()) return
-                    param.result = false
-                    val c = blockedCount.incrementAndGet()
-                    if (c <= 5 || c % 50 == 0) xlog("blocked #$c: ${method.name}()")
+            var hooked = 0
+            for (method in methods) {
+                // 安全检查：跳过 void 和 primitive 返回类型（除了 boolean/int/void）
+                val ret = method.returnType
+                val isSafe = ret == Void.TYPE ||
+                    ret == Boolean::class.javaPrimitiveType ||
+                    ret == Boolean::class.java ||
+                    ret == Integer::class.javaPrimitiveType ||
+                    ret == Integer::class.java ||
+                    !ret.isPrimitive
+
+                if (!isSafe) {
+                    xlog("[$label] SKIP ${method.name}(): return type ${ret.simpleName} not safe")
+                    continue
                 }
-            })
-            hookCount.incrementAndGet()
-            xlog("[$label] HOOKED OK")
+
+                method.isAccessible = true
+                XposedBridge.hookMethod(method, object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!isEnabled()) return
+                        action(param)
+                        val c = blockedCount.incrementAndGet()
+                        if (c <= 5 || c % 50 == 0) xlog("blocked #$c: ${method.name}()")
+                    }
+                })
+                hooked++
+                xlog("[$label] HOOKED ${method.declaringClass.name}.${method.name}() → ${ret.simpleName}")
+            }
+            hookCount.addAndGet(hooked)
         }.onFailure {
             xlog("[$label] FAIL: ${it.javaClass.simpleName}: ${it.message}")
         }
@@ -111,7 +160,6 @@ object MiniProgramSplashAdBlockHook {
 
     /**
      * Activity 兜底：广告界面被拉起时立即 finish。
-     * 类名 `AppBrandAdUI` 不混淆，稳定可用。
      */
     private fun hookAdActivity(classLoader: ClassLoader) {
         runCatching {
@@ -121,7 +169,7 @@ object MiniProgramSplashAdBlockHook {
             XposedHelpers.findAndHookMethod(
                 ui, "onCreate", Bundle::class.java,
                 object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!isEnabled()) return
                         val act = param.thisObject as? Activity ?: return
                         if (!act.isFinishing && !act.isDestroyed) {
@@ -129,6 +177,7 @@ object MiniProgramSplashAdBlockHook {
                             blockedCount.incrementAndGet()
                             xlog("[Activity] AppBrandAdUI.onCreate → finish()")
                         }
+                        param.result = null
                     }
                 }
             )
