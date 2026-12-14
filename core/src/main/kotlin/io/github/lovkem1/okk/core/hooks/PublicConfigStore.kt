@@ -156,6 +156,7 @@ object PublicConfigStore {
         "simulate_scan_content" to "",
         "simulate_scan_delay_ms" to "800",
         "remove_miniprogram_splash_ad" to "false",
+        "remove_public_account_ads" to "false",
         "close_friend_enabled" to "false",
         "close_friend_hide_conversation" to "false",
         "close_friend_hide_contact" to "false",
