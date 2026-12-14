@@ -394,12 +394,15 @@ object BottomTabFloatingHook {
         }
     }
 
+    /** 缓存：View 类 → 是否原生底栏（避免每次走继承链） */
+    private val bottomTabClassCache = java.util.concurrent.ConcurrentHashMap<Class<*>, Boolean>()
+
     private fun hookNativeBottomTabVisibility() {
         val visibilityHook = object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 if (!hideBarEnabled()) return
                 val v = param.thisObject as? View ?: return
-                if (isNativeBottomTabView(v)) param.args[0] = View.GONE
+                if (isNativeBottomTabViewFast(v)) param.args[0] = View.GONE
             }
         }
         runCatching {
@@ -409,7 +412,7 @@ object BottomTabFloatingHook {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 if (!hideBarEnabled()) return
                 val v = param.thisObject as? View ?: return
-                if (!isNativeBottomTabView(v)) return
+                if (!isNativeBottomTabViewFast(v)) return
                 if (param.args[0] is Int) {
                     param.args[0] = android.graphics.Color.TRANSPARENT
                 } else {
@@ -425,13 +428,16 @@ object BottomTabFloatingHook {
         }
     }
 
-    private fun isNativeBottomTabView(view: View): Boolean {
-        var c: Class<*>? = view.javaClass
-        while (c != null) {
-            if (c.name == BOTTOM_TAB || c.name.endsWith("LauncherUIBottomTabView")) return true
-            c = c.superclass
+    /** 按类缓存的底栏判断（ConcurrentHashMap，命中后 O(1)） */
+    private fun isNativeBottomTabViewFast(view: View): Boolean {
+        return bottomTabClassCache.computeIfAbsent(view.javaClass) { cls ->
+            var c: Class<*>? = cls
+            while (c != null) {
+                if (c.name == BOTTOM_TAB || c.name.endsWith("LauncherUIBottomTabView")) return@computeIfAbsent true
+                c = c.superclass
+            }
+            false
         }
-        return false
     }
 
     private fun notifyScrollIdle() {

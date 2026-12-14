@@ -143,17 +143,23 @@ object ConversationListStyleHook {
             m.name == "getView" && m.parameterTypes.size == 3
         } ?: return
 
+        // 缓存 getItem 方法引用（避免每次 getView 反射查找）
+        val getItemMethodCache = java.util.concurrent.ConcurrentHashMap<Class<*>, java.lang.reflect.Method>()
+
         runCatching {
             getView.isAccessible = true
             XposedBridge.hookMethod(getView, object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
+                    if (!isEnabled()) return
                     val view = param.result as? View ?: return
                     val pos = param.args.getOrNull(0) as? Int ?: 0
                     val item = runCatching {
-                        val getItemMethod = param.thisObject.javaClass.methods.firstOrNull { it.name == "getItem" && it.parameterCount == 1 }
-                            ?: param.thisObject.javaClass.getDeclaredMethod("getItem", Int::class.javaPrimitiveType)
-                        getItemMethod?.isAccessible = true
-                        getItemMethod?.invoke(param.thisObject, pos)
+                        val thisCls = param.thisObject.javaClass
+                        val gm = getItemMethodCache.computeIfAbsent(thisCls) { cls ->
+                            cls.methods.firstOrNull { it.name == "getItem" && it.parameterCount == 1 }
+                                ?: cls.getDeclaredMethod("getItem", Int::class.javaPrimitiveType).also { it.isAccessible = true }
+                        }
+                        gm.invoke(param.thisObject, pos)
                     }.getOrNull()
 
                     val isPinned = if (item != null) SwipeDeleteKeepHook.isPinnedConversation(item) else false

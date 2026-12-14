@@ -148,7 +148,7 @@ object PublicConfigStore {
 
     private val defaults = linkedMapOf(
         "anti_revoke" to "true",
-        "revoke_badge" to "false",
+
         "wallet_balance_enabled" to "false",
         "wallet_balance" to "",
         "wallet_balance_lqt" to "",

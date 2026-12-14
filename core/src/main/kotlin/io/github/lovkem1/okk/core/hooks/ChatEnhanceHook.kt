@@ -520,6 +520,8 @@ object ChatEnhanceHook {
         cachedItemView: View? = null,
         cachedMessage: Any? = null
     ) {
+        // 快速短路：所有增强功能关闭时跳过全部反射（性能关键）
+        if (!anyEnhancementEnabled()) return
         if (firstBindEnteredLogged.compareAndSet(false, true)) {
             xlog("adapter bind entered: adapter=${adapter?.javaClass?.name ?: "static"} holder=${holder.javaClass.name}")
         }
@@ -614,7 +616,22 @@ object ChatEnhanceHook {
         if (adapter != null) view.setTag(R.id.abc_tag_message_adapter, adapter)
     }
 
+    /** 缓存：是否有任何增强功能开启（避免每次消息绑定都读配置） */
+    @Volatile private var anyEnabledCache = false
+    @Volatile private var anyEnabledCacheTime = 0L
+
+    private fun anyEnhancementEnabled(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - anyEnabledCacheTime < 500L) return anyEnabledCache
+        anyEnabledCacheTime = now
+        anyEnabledCache = MemberTitleHook.isEnabled() || RealNameTailHook.isEnabled() ||
+            RevokeBadgeHook.isEnabled()
+        return anyEnabledCache
+    }
+
     private fun enhanceMessageRow(holder: Any, itemView: View, message: Any, classLoader: ClassLoader) {
+        // 快速短路：所有增强功能关闭时跳过全部反射
+        if (!anyEnhancementEnabled()) return
         val createTime = readLong(message, "getCreateTime", "field_createTime")
         if (createTime == null) {
             if (firstCreateTimeNullLogged.compareAndSet(false, true)) {

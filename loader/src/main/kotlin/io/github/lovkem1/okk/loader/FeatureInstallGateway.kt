@@ -129,9 +129,7 @@ object FeatureInstallGateway {
         installIfOk("AntiRevoke") {
             AntiRevokeHook.install(ctx, cl, mp)
         }
-        installIfOk("RevokeBadge") {
-            RevokeBadgeHook.install()
-        }
+
         installIfOk("WalletBalance") {
             WalletBalanceHook.install(cl)
         }

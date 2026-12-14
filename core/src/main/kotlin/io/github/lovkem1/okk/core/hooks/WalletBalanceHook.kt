@@ -7,6 +7,7 @@ import io.github.lovkem1.okk.core.xposed.XC_MethodHook
 import io.github.lovkem1.okk.core.xposed.XposedBridge
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -41,7 +42,6 @@ object WalletBalanceHook {
 
     private val installed = AtomicBoolean(false)
     private var hookCount = 0
-    private val hitLogged = AtomicBoolean(false)
 
     private fun xlog(msg: String) {
         Log.i(TAG, msg)
@@ -61,51 +61,68 @@ object WalletBalanceHook {
     private fun active(): Boolean = isEnabled() &&
         (customBalance().isNotBlank() || customLqt().isNotBlank())
 
+    /** 缓存：金额控件实例 → 是否零钱通（WeakHashMap 防泄漏，同一控件只算一次） */
+    private val lqtCache: MutableMap<Any, Boolean> =
+        java.util.Collections.synchronizedMap(WeakHashMap())
+
+    /** 缓存：Activity → Fragment reportUrl */
+    private val reportUrlCache: MutableMap<Any, String?> =
+        java.util.Collections.synchronizedMap(WeakHashMap())
+
     /**
-     * 判断当前金额控件属于零钱通还是零钱。
-     * 1) Fragment getReportUrl() 含 LQTDetail/Lqt → 零钱通（RT 同源判据，最可靠）
+     * 判断当前金额控件属于零钱通还是零钱（带缓存，同一控件只计算一次）。
+     * 1) Fragment getReportUrl() 含 LQTDetail/Lqt → 零钱通
      * 2) Fragment getReportUrl() 含 BalanceEntry → 零钱
-     * 3) View 树搜「账户余额」→ 零钱通详情页；「我的零钱」→ 零钱明细页
-     * 4) View 树搜「零钱通」→ 零钱通（钱包列表页行标签）
-     * 5) Activity 类名兜底
+     * 3) 控件附近 View 树搜「零钱通」/「账户余额」→ 零钱通；「我的零钱」→ 零钱
+     * 4) Activity 类名兜底
      */
     private fun isLqtTarget(thisObj: Any?): Boolean {
-        // (1)(2) Fragment getReportUrl —— 详情页判据
-        val reportUrl = getFragmentReportUrl()
+        if (thisObj == null) return false
+        lqtCache[thisObj]?.let { return it }
+        val result = computeIsLqt(thisObj)
+        lqtCache[thisObj] = result
+        return result
+    }
+
+    private fun computeIsLqt(thisObj: Any): Boolean {
+        // (1) Activity 类名（最便宜，零反射）
+        val actName = runCatching { ActivityUtils.getTopMostActivity()?.javaClass?.name ?: "" }
+            .getOrDefault("")
+        if (actName.contains("Lqt", ignoreCase = true)) return true
+
+        // (2) Fragment reportUrl（反射，已缓存）
+        val reportUrl = getFragmentReportUrlCached()
         if (reportUrl != null) {
             if (reportUrl.contains("LQTDetail", ignoreCase = true) ||
                 reportUrl.contains("Lqt", ignoreCase = true)) return true
             if (reportUrl.contains("BalanceEntry", ignoreCase = true)) return false
         }
 
-        // (3) 页面特定文字（详情页兜底）
+        // (3) 控件附近搜文字（只搜父链 2 层）
         val view = resolveView(thisObj) ?: return false
-        var root: android.view.View = view
-        while (root.parent is android.view.View) {
-            root = root.parent as android.view.View
-        }
-        if (viewTreeContainsText(root, "账户余额", 8)) return true   // 零钱通详情页
-        if (viewTreeContainsText(root, "我的零钱", 8)) return false  // 零钱明细页
-
-        // (4) 钱包列表页：行标签「零钱通」
         var v: android.view.View? = view
         var depth = 0
-        while (v != null && depth < 5) {
-            if (viewTreeContainsText(v, "零钱通", 3)) return true
+        while (v != null && depth < 2) {
+            if (viewTreeContainsText(v, "零钱通", 2)) return true
+            if (viewTreeContainsText(v, "账户余额", 2)) return true
+            if (viewTreeContainsText(v, "我的零钱", 2)) return false
             v = v.parent as? android.view.View
             depth++
         }
 
-        // (5) Activity 类名兜底
-        val actName = runCatching { ActivityUtils.getTopMostActivity()?.javaClass?.name ?: "" }
-            .getOrDefault("")
-        return actName.contains("Lqt", ignoreCase = true)
+        return false
     }
 
-    /** 取当前 Fragment 的 getReportUrl()（Kinda 框架 UIPageFragmentActivity → topShowFragment）。 */
-    private fun getFragmentReportUrl(): String? {
+    /** 取 Fragment reportUrl（按 Activity 缓存）。 */
+    private fun getFragmentReportUrlCached(): String? {
         val act = ActivityUtils.getTopMostActivity() ?: return null
-        // 尝试 topShowFragment() → getReportUrl()
+        reportUrlCache[act]?.let { return it }
+        val url = computeReportUrl(act)
+        reportUrlCache[act] = url
+        return url
+    }
+
+    private fun computeReportUrl(act: android.app.Activity): String? {
         runCatching {
             val m = act.javaClass.getMethod("topShowFragment")
             m.isAccessible = true
@@ -114,7 +131,6 @@ object WalletBalanceHook {
             rm.isAccessible = true
             return rm.invoke(frag) as? String
         }
-        // 尝试 getFragmentList() → 取最后一个 → getReportUrl()
         runCatching {
             val m = act.javaClass.getMethod("getFragmentList")
             m.isAccessible = true
@@ -170,29 +186,19 @@ object WalletBalanceHook {
         return false
     }
 
-    private fun logHit(what: String) {
-        if (hitLogged.compareAndSet(false, true)) {
-            xlog("balance overridden: $what")
-        }
-    }
-
     fun install(classLoader: ClassLoader) {
         if (!installed.compareAndSet(false, true)) return
         if (!isEnabled()) xlog("install: switch off, hooks armed but idle")
 
-        // ---- 1) long 分金额入口：KindaMoneyLoadingView / luckymoney c ----
-        val longTargets = arrayOf(
-            "com.tencent.kinda.framework.widget.base.KindaMoneyLoadingView" to "setMoney",
-            "com.tencent.mm.plugin.luckymoney.ui.c" to "updateBalance"
-        )
-        for ((name, methodName) in longTargets) {
-            val clazz = runCatching { classLoader.loadClass(name) }.getOrNull() ?: continue
-            var found = false
+        // ---- 1) KindaMoneyLoadingView.setMoney(long, boolean) ----
+        val clazz = runCatching {
+            classLoader.loadClass("com.tencent.kinda.framework.widget.base.KindaMoneyLoadingView")
+        }.getOrNull()
+        if (clazz != null) {
             for (m in clazz.declaredMethods) {
-                if (m.name != methodName) continue
+                if (m.name != "setMoney") continue
                 val p = m.parameterTypes
                 if (p.isEmpty() || p[0] != java.lang.Long.TYPE) continue
-                found = true
                 runCatching {
                     m.isAccessible = true
                     XposedBridge.hookMethod(m, object : XC_MethodHook() {
@@ -200,57 +206,48 @@ object WalletBalanceHook {
                             if (!active()) return
                             val lqt = isLqtTarget(param.thisObject)
                             val raw = if (lqt) customLqt() else customBalance()
-                            if (raw.isBlank()) return // 该页面未设置 → 保留真实值
+                            if (raw.isBlank()) return
                             val cents = parseToCents(raw) ?: return
                             param.args[0] = cents
-                            logHit("${clazz.simpleName}.$methodName -> $cents (${if (lqt) "lqt" else "balance"})")
                         }
                     })
                     hookCount++
-                    xlog("hooked ${clazz.name}#$methodName${java.util.Arrays.toString(p)}")
-                }.onFailure { xlog("hook ${clazz.simpleName}.$methodName fail: ${it.message}") }
+                }.onFailure { xlog("hook KindaMoneyLoadingView.setMoney fail: ${it.message}") }
             }
-            if (!found) xlog("no $methodName(long,*) on $name")
         }
 
-        // ---- 2) String 金额入口：WcPayMoneyLoadingView（服务页 ¥1.36 / 钱包列表）----
-        tryHookString(classLoader, "com.tencent.mm.plugin.wallet_core.ui.view.WcPayMoneyLoadingView", "setMoney")
-        tryHookString(classLoader, "com.tencent.mm.plugin.wallet_core.ui.view.WcPayMoneyLoadingView", "setNewMoney")
-        tryHookString(classLoader, "com.tencent.mm.plugin.wallet_core.ui.view.WcPayMoneyLoadingView", "e")
-        tryHookString(classLoader, "com.tencent.mm.plugin.wallet_core.ui.view.WcPayMoneyLoadingView", "f")
+        // ---- 2) WcPayMoneyLoadingView.setMoney(String) + setNewMoney(String) ----
+        //    e/f 是内部方法，被 setMoney/setNewMoney 调用，不单独 hook（避免重复触发）
+        val wcPay = runCatching {
+            classLoader.loadClass("com.tencent.mm.plugin.wallet_core.ui.view.WcPayMoneyLoadingView")
+        }.getOrNull()
+        if (wcPay != null) {
+            for (m in wcPay.declaredMethods) {
+                if (m.name != "setMoney" && m.name != "setNewMoney") continue
+                val p = m.parameterTypes
+                if (p.isEmpty() || p[0] != String::class.java) continue
+                runCatching {
+                    m.isAccessible = true
+                    XposedBridge.hookMethod(m, object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            if (!active()) return
+                            val lqt = isLqtTarget(param.thisObject)
+                            val raw = if (lqt) customLqt() else customBalance()
+                            if (raw.isBlank()) return
+                            val cents = parseToCents(raw) ?: return
+                            param.args[0] = formatCents(cents)
+                        }
+                    })
+                    hookCount++
+                }.onFailure { xlog("hook WcPay.${m.name} fail: ${it.message}") }
+            }
+        }
 
         FeatureHookRegistry.reportEffective(
             "WalletBalance",
             hookCount > 0,
             "hooks=$hookCount enabled=${isEnabled()} balance='${customBalance()}' lqt='${customLqt()}'"
         )
-    }
-
-    /** hook 第一个参数是 String 的金额方法，把格式化金额串替换成配置值。 */
-    private fun tryHookString(classLoader: ClassLoader, className: String, methodName: String) {
-        val clazz = runCatching { classLoader.loadClass(className) }.getOrNull() ?: return
-        for (m in clazz.declaredMethods) {
-            if (m.name != methodName) continue
-            val p = m.parameterTypes
-            if (p.isEmpty() || p[0] != String::class.java) continue
-            runCatching {
-                m.isAccessible = true
-                XposedBridge.hookMethod(m, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (!active()) return
-                        val lqt = isLqtTarget(param.thisObject)
-                        val raw = if (lqt) customLqt() else customBalance()
-                        if (raw.isBlank()) return
-                        val cents = parseToCents(raw) ?: return
-                        // WcPay 收到的是展示串，如 "1.36" / "1,234.56"；用配置的两位小数覆盖
-                        param.args[0] = formatCents(cents)
-                        logHit("${clazz.simpleName}.$methodName(String) -> ${formatCents(cents)} (${if (lqt) "lqt" else "balance"})")
-                    }
-                })
-                hookCount++
-                xlog("hooked ${clazz.name}#$methodName${java.util.Arrays.toString(p)}")
-            }.onFailure { xlog("hook ${clazz.simpleName}.$methodName fail: ${it.message}") }
-        }
     }
 
     /** 把配置值解析成分（微信金额底层单位是分）。支持 "123.45" / "¥123.45" / "1,234.56"。 */
